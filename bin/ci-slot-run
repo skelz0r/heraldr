@@ -3,25 +3,120 @@ set -euo pipefail
 
 usage() {
     cat >&2 <<USAGE
-Usage: bin/ci-slot-run <weight> <label> -- <command>...
+Usage: bin/ci-slot-run [--simulator <udid>] <weight> <timeout> <label> -- <command>...
 
-Runs a heavy step (xcodebuild build or test) through ci-slot, which
-shares the cores of this machine between the worktrees and projects
-running side by side. The label is prefixed with "heraldr <worktree>".
-Runs the command directly when ci-slot is missing, or when an outer
-step already holds a slot (CI_SLOT_HELD).
+Runs a heavy step (xcodebuild build or test, test suite) through
+ci-slot, which shares the cores of this machine between the worktrees
+and projects running side by side, and kills it once it ran longer
+than <timeout> (N seconds, or Ns, Nm, Nh), its wait for room left out.
+The label is prefixed with "heraldr <worktree>".
+
+The command's stderr goes to its stdout, so a filter on the output
+(xcbeautify, grep) never hides the messages of ci-slot and of this
+script, which stay on stderr.
+
+A step past its timeout exits 124, naming it. With --simulator, it
+then shuts down that simulator and its test clones, never another
+worktree's; so does a TERM, INT or HUP received while it runs.
+
+Without ci-slot, the timeout falls back on timeout(1), else none.
 USAGE
     exit 2
 }
 
-[[ $# -ge 4 && "$3" == "--" ]] || usage
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TIMEOUT_STATUS=124
+KILLED_AFTER_TIMEOUT_STATUS=137
+KILL_GRACE_SECONDS=10
 
-weight="$1"
-label="heraldr $(basename "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)") $2"
-shift 3
-
-if [[ -n "${CI_SLOT_HELD:-}" ]] || ! command -v ci-slot >/dev/null 2>&1; then
-    exec "$@"
+simulator=""
+if [[ "${1:-}" == "--simulator" ]]; then
+    [[ $# -ge 2 ]] || usage
+    simulator="$2"
+    shift 2
 fi
 
-exec ci-slot run -w "$weight" -n "$label" -- "$@"
+[[ $# -ge 5 && "$4" == "--" ]] || usage
+
+weight="$1"
+timeout="$2"
+label="heraldr $(basename "${PROJECT_DIR}") $3"
+shift 4
+
+[[ "$timeout" =~ ^[0-9]+[smh]?$ ]] || usage
+
+shutdown_simulator() {
+    [[ -n "$simulator" ]] || return 0
+    local name clones clone
+    name="$(xcrun simctl list devices -j 2>/dev/null | plutil -extract devices json -o - - 2>/dev/null |
+        python3 -c 'import json,sys; print(next((d["name"] for r in json.load(sys.stdin).values() for d in r if d["udid"] == sys.argv[1]), ""))' "$simulator" 2>/dev/null)" || name=""
+    xcrun simctl shutdown "$simulator" 2>/dev/null || true
+    if [[ -n "$name" ]]; then
+        clones="$(xcrun simctl --set testing list devices -j 2>/dev/null | plutil -extract devices json -o - - 2>/dev/null |
+            python3 -c 'import json,re,sys; pattern=re.compile(r"Clone \d+ of " + re.escape(sys.argv[1]) + "$"); [print(d["udid"]) for r in json.load(sys.stdin).values() for d in r if pattern.match(d["name"]) and d["state"] != "Shutdown"]' "$name" 2>/dev/null)" || clones=""
+        for clone in $clones; do
+            xcrun simctl --set testing shutdown "$clone" 2>/dev/null || true
+        done
+    fi
+    printf '[ci-slot-run] %s: shut down simulator %s (%s) and its test clones\n' "$label" "${name:-?}" "$simulator" >&2
+}
+
+runner=(bash -c 'exec "$@" 2>&1' bash)
+if command -v ci-slot >/dev/null 2>&1; then
+    runner=(ci-slot run -w "$weight" -n "$label" --timeout "$timeout" -- "${runner[@]}")
+elif command -v timeout >/dev/null 2>&1; then
+    runner=(timeout -k "${KILL_GRACE_SECONDS}s" "$timeout" "${runner[@]}")
+fi
+
+descendants_of() {
+    local pid
+    for pid in $(pgrep -P "$1"); do
+        printf '%s\n' "$pid"
+        descendants_of "$pid"
+    done
+}
+
+stop_step() {
+    local waited=0
+    local -a pids
+    read -ra pids <<< "$child $(descendants_of "$child" | tr '\n' ' ')"
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    while kill -0 "$child" 2>/dev/null && [[ "$waited" -lt $((KILL_GRACE_SECONDS * 10)) ]]; do
+        sleep 0.1
+        waited=$((waited + 1))
+    done
+    kill -KILL "${pids[@]}" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+}
+
+interrupted() {
+    trap - TERM INT HUP
+    [[ -z "${child:-}" ]] || stop_step
+    shutdown_simulator
+    exit "$1"
+}
+
+run_step() {
+    trap 'interrupted 143' TERM
+    trap 'interrupted 130' INT
+    trap 'interrupted 129' HUP
+
+    local status=0
+    "${runner[@]}" "$@" <&0 &
+    child=$!
+    wait "$child" || status=$?
+    child=""
+
+    if [[ "${runner[0]}" == timeout && "$status" -eq "$KILLED_AFTER_TIMEOUT_STATUS" ]]; then
+        status="$TIMEOUT_STATUS"
+    fi
+
+    if [[ "$status" -eq "$TIMEOUT_STATUS" ]]; then
+        printf '[ci-slot-run] %s timed out after %s, killed\n' "$label" "$timeout" >&2
+        shutdown_simulator
+    fi
+
+    return "$status"
+}
+
+run_step "$@"

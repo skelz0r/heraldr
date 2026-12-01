@@ -58,6 +58,12 @@ check_tool swiftlint swiftlint 0.65.1
 check_tool biome biome 2.5.15
 check_tool xcbeautify xcbeautify 3.2.1
 check_tool axe cameroncooke/axe/axe 1.8.0
+
+if ! command -v timeout &> /dev/null; then
+    echo "Installing coreutils (timeout, for bin/ios-simulator and bin/ci-slot-run without ci-slot)..."
+    brew install coreutils
+fi
+echo "ok: $(command -v timeout)"
 echo "ok: swift-format $(xcrun swift-format --version) (Xcode toolchain)"
 
 if [ ! -f "${PROJECT_DIR}/Vendor/Heeler/Packages/HeelerSSH/Package.swift" ]; then

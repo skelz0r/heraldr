@@ -29,9 +29,12 @@ bin/local-ci push            # checks then push, no remote CI
 bin/remove-worktree <name>   # after merge: processes, simulator, worktree, branch
 ```
 
-Every `xcodebuild` build or test goes through `bin/ci-slot-run`, which
-waits for room on the machine shared with the other worktrees and
-projects (`ci-slot status`); a new heavy step gets it too.
+Every `xcodebuild` build or test, the Mac tests and the lint of
+`bin/local-ci` go through `bin/ci-slot-run`, which waits for room on
+the machine shared with the other worktrees and projects
+(`ci-slot status`) and kills the step past its timeout (exit 124,
+worktree's simulator shut down); a new step gets it too, with a
+timeout sized from its measured duration.
 
 Installing on the iPhone follows the global `ios-device-install` skill
 (`devicectl` on the LAN, OTA through Tailscale elsewhere): over OTA,
@@ -117,6 +120,8 @@ Where to put a test:
 
 - Mac behavior: `mac/test/dispatch_test.sh` (end to end of the script
   with `fake-herdr`) or `mac/test/notify_hook_test.mjs`
+- local CI scripts: `test/ci_slot_run_test.sh` (`bin/ci-slot-run`,
+  fake `xcrun`), run by `bin/local-ci`
 - app: `ios/HeraldrTests/`, Swift Testing, `@Suite` and `@Test`
   described by a business sentence in English; tests hosted in the
   app, so `Bundle.main` is the app's (embedded scripts)

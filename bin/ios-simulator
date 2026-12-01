@@ -5,6 +5,7 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKTREE="$(basename "${PROJECT_DIR}")"
 SIMULATOR="${IOS_TEST_SIMULATOR_NAME:-Heraldr ${WORKTREE}}"
 DEVICE_TYPE="${QA_DEVICE_TYPE:-iPhone SE (3rd generation)}"
+BOOT_TIMEOUT=3m
 ARGENT="${HOME}/.local/share/argent/node_modules/.bin/argent"
 
 usage() {
@@ -17,7 +18,8 @@ recreated when its device type changed. Every script that runs the app
 on a simulator targets it by this udid, never a shared simulator nor
 "booted".
 
-  --boot    also boot it and wait until it is usable
+  --boot    also boot it and wait until it is usable, at most
+            ${BOOT_TIMEOUT}, else shut it down and fail
   --name    print its name only
   --delete  stop the argent services driving it, shut it down and
             delete it (worktree removal)
@@ -66,7 +68,12 @@ case "${1:-}" in
     --boot)
         udid="$(simulator_udid)"
         xcrun simctl boot "$udid" 2>/dev/null || true
-        xcrun simctl bootstatus "$udid" -b >/dev/null
+        command -v timeout >/dev/null || { echo "timeout(1) missing: run bin/setup-ios" >&2; exit 1; }
+        if ! timeout "${BOOT_TIMEOUT}" xcrun simctl bootstatus "$udid" -b >/dev/null; then
+            xcrun simctl shutdown "$udid" 2>/dev/null || true
+            echo "Simulator ${SIMULATOR} (${udid}) did not boot within ${BOOT_TIMEOUT}: shut down, run again" >&2
+            exit 1
+        fi
         printf '%s\n' "$udid"
         ;;
     "") simulator_udid ;;
