@@ -168,7 +168,7 @@ printf 'QA on %s (%s): %s\n' "${SIMULATOR}" "${UDID}" "${FLOWS[*]}"
 rm -rf "${RESULT_BUNDLE}"
 status=0
 WORKERS="${QA_WORKERS:-3}"
-"${PROJECT_DIR}/bin/ci-slot-run" "$((WORKERS * 3))" "QA (${WORKERS} workers)" -- xcodebuild test \
+"${PROJECT_DIR}/bin/ci-slot-run" --simulator "${UDID}" "$((WORKERS * 3))" "${QA_TIMEOUT:-15m}" "QA (${WORKERS} workers)" -- xcodebuild test \
     -parallel-testing-enabled YES \
     -parallel-testing-worker-count "${WORKERS}" \
     -project "${PROJECT_DIR}/ios/Heraldr.xcodeproj" \
@@ -177,7 +177,7 @@ WORKERS="${QA_WORKERS:-3}"
     -derivedDataPath "${DERIVED_DATA}" \
     -resultBundlePath "${RESULT_BUNDLE}" \
     "${ONLY_TESTING[@]}" \
-    2>&1 | xcbeautify --quiet --disable-logging --renderer terminal || status=$?
+    | xcbeautify --quiet --disable-logging --renderer terminal || status=$?
 
 printf '\nScreenshots, light and dark, to look at:\n'
 export_screenshots || printf '  none: no readable result bundle\n'

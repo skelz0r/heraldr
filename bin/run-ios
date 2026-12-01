@@ -33,13 +33,13 @@ SIMULATOR_UUID="$("${PROJECT_DIR}/bin/ios-simulator" --boot)"
 echo "Building for ${SIMULATOR} (${SIMULATOR_UUID})..."
 
 set +e
-BUILD_OUTPUT=$("${PROJECT_DIR}/bin/ci-slot-run" 8 "build simulator" -- xcodebuild \
+BUILD_OUTPUT=$("${PROJECT_DIR}/bin/ci-slot-run" 8 15m "build simulator" -- xcodebuild \
     -project "${IOS_DIR}/${PROJECT_NAME}.xcodeproj" \
     -scheme "${SCHEME}" \
     -destination "platform=iOS Simulator,id=${SIMULATOR_UUID}" \
     -configuration Debug \
     -derivedDataPath "${DERIVED_DATA}" \
-    build 2>&1)
+    build)
 BUILD_STATUS=$?
 set -e
 
