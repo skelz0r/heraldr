@@ -120,6 +120,8 @@ Where to put a test:
 
 - Mac behavior: `mac/test/dispatch_test.sh` (end to end of the script
   with `fake-herdr`) or `mac/test/notify_hook_test.mjs`
+- local CI scripts: `test/ci_slot_run_test.sh` (`bin/ci-slot-run`,
+  fake `xcrun`), run by `bin/local-ci`
 - app: `ios/HeraldrTests/`, Swift Testing, `@Suite` and `@Test`
   described by a business sentence in English; tests hosted in the
   app, so `Bundle.main` is the app's (embedded scripts)

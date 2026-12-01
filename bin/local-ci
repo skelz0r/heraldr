@@ -82,6 +82,7 @@ warn_on_stale_spec() {
 
 run_local_ci() {
     run_check "Lint" ./bin/ci-slot-run 1 1m lint -- ./bin/lint
+    run_check "CI script tests" ./bin/ci-slot-run 1 2m "CI script tests" -- ./test/ci_slot_run_test.sh
     run_tests
     warn_on_stale_spec
     printf '\n=== Durations ===\n%s' "$step_durations"
