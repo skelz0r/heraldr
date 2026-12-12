@@ -37,6 +37,7 @@ no_known_gaps_in_spec() {
 }
 
 check shellcheck shellcheck "${SHELL_SCRIPTS[@]}"
+check "herdr-dispatch copy" bin/vendor-dispatch --check
 check swift-format xcrun swift-format lint --strict --recursive "${SWIFT_PATHS[@]}"
 check swiftlint swiftlint lint --strict --quiet
 check biome biome check --error-on-warnings .

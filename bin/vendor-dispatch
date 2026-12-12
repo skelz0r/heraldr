@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DOTFILES="${DOTFILES_DIR:-$HOME/dotfiles}"
+COPY="${PROJECT_DIR}/mac/herdr-dispatch"
+MANIFEST="${PROJECT_DIR}/mac/herdr-dispatch.version"
+
+usage() {
+    cat <<USAGE
+Usage: bin/vendor-dispatch [<commit>]
+       bin/vendor-dispatch --check
+
+Copies bin/herdr-dispatch of ${DOTFILES} at <commit> (default:
+origin/master, fetched first) to mac/herdr-dispatch, the copy the app
+installs when the Mac has none or an older one, and records its
+version, the commit and its sha256 in mac/herdr-dispatch.version.
+
+--check verifies, offline, that the copy is the one the manifest
+declares: same sha256, same version output.
+USAGE
+}
+
+sha256_of() {
+    shasum -a 256 "$1" | cut -d' ' -f1
+}
+
+check() {
+    local declared actual
+    [ -f "$COPY" ] && [ -f "$MANIFEST" ] || { echo "mac/herdr-dispatch or its manifest is missing: run bin/vendor-dispatch" >&2; return 1; }
+    declared="$(sed -n 's/^sha256 //p' "$MANIFEST")"
+    actual="$(sha256_of "$COPY")"
+    [ "$declared" = "$actual" ] || { echo "mac/herdr-dispatch was edited by hand (sha256 $actual, manifest $declared): change it in dotfiles, then bin/vendor-dispatch" >&2; return 1; }
+    declared="$(grep -v '^source \|^sha256 ' "$MANIFEST")"
+    actual="$(/bin/bash "$COPY" version)"
+    [ "$declared" = "$actual" ] || { printf 'mac/herdr-dispatch.version declares\n%s\nbut the copy prints\n%s\n' "$declared" "$actual" >&2; return 1; }
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    --check) check; exit $? ;;
+esac
+
+commit="${1:-}"
+if [ -z "$commit" ]; then
+    git -C "$DOTFILES" fetch --quiet origin
+    commit=origin/master
+fi
+sha="$(git -C "$DOTFILES" rev-parse --verify "${commit}^{commit}")"
+git -C "$DOTFILES" show "${sha}:bin/herdr-dispatch" > "$COPY.tmp"
+chmod 755 "$COPY.tmp"
+mv "$COPY.tmp" "$COPY"
+{
+    /bin/bash "$COPY" version
+    echo "source $sha"
+    echo "sha256 $(sha256_of "$COPY")"
+} > "$MANIFEST"
+cat "$MANIFEST"
