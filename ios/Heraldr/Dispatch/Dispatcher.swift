@@ -27,7 +27,9 @@ struct DispatchJob: Identifiable, Equatable, Sendable {
     static func parse(statusOutput: String) -> [DispatchJob] {
         statusOutput.split(separator: "\n").compactMap { line in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard fields.count >= 4, let state = State(rawValue: fields[3]) else { return nil }
+            guard fields.count >= 4, let state = State(rawValue: fields[3]),
+                fields[2].hasSuffix(AgentName.suffix) || fields[2].contains(":")
+            else { return nil }
             let error = fields.count > 4 && !fields[4].isEmpty ? fields[4] : nil
             return DispatchJob(
                 id: fields[0], workspaceId: fields[1], agent: fields[2], state: state, error: error,
@@ -39,36 +41,24 @@ struct DispatchJob: Identifiable, Equatable, Sendable {
 
 struct Dispatcher: Sendable {
     let link: any MacTransport
+    let queue: QueueResolver
 
     private static let stateDirectory = "\"$HOME/.local/state/heraldr\""
-    private static let script = "\"$HOME/.local/state/heraldr/dispatch.sh\""
+    static let script = "\"$HOME/.local/state/heraldr/heraldr.sh\""
 
-    static let bundledScript: Data = {
-        guard
-            let url = Bundle.main.url(forResource: "dispatch", withExtension: "sh"),
-            let data = try? Data(contentsOf: url)
-        else { fatalError("dispatch.sh missing from the bundle") }
-        return data
-    }()
-
-    static let bundledNotifyHook: Data = {
-        guard
-            let url = Bundle.main.url(forResource: "notify-hook", withExtension: "mjs"),
-            let data = try? Data(contentsOf: url)
-        else { fatalError("notify-hook.mjs missing from the bundle") }
-        return data
-    }()
+    static let bundledScript: Data = Bundle.main.resource("heraldr.sh")
+    static let bundledNotifyHook: Data = Bundle.main.resource("notify-hook.mjs")
 
     func registerPush(_ device: PushDevice) async throws {
         try await installScript()
-        let arguments = [device.token, device.environment, device.topic, device.teamId].map(quoted).joined(separator: " ")
+        let arguments = [device.token, device.environment, device.topic, device.teamId].map(ShellWord.quoted).joined(separator: " ")
         let result = try await link.run("/bin/sh \(Self.script) register-push \(arguments)", input: Self.bundledNotifyHook)
         guard result.exitStatus == 0 else { throw failure(result) }
     }
 
     func reply(to question: QuestionReply, choosing option: QuestionReply.Option) async throws {
         try await installScript()
-        let arguments = [question.paneId, question.questionId, String(option.number)].map(quoted).joined(separator: " ")
+        let arguments = [question.paneId, question.questionId, String(option.number)].map(ShellWord.quoted).joined(separator: " ")
         let result = try await link.run("/bin/sh \(Self.script) reply \(arguments)", input: Self.bundledNotifyHook, replayable: false)
         guard result.exitStatus == 0 else { throw failure(result) }
     }
@@ -80,37 +70,49 @@ struct Dispatcher: Sendable {
     }
 
     func send(_ text: String, attachments: [String] = [], to workspace: Workspace) async throws -> String {
-        let label = Data(workspace.label.utf8).base64EncodedString()
+        let script = try await queue.script(using: self)
         return try await enqueue(
-            "enqueue \(quoted(workspace.id)) \(quoted(label))",
-            prompt: PromptEnvelope.wrap(text, attachments: attachments, for: workspace))
+            script, ["--workspace", workspace.id, "--label", workspace.label],
+            prompt: PromptEnvelope.wrap(text, attachments: attachments, for: workspace, answeringWith: script))
     }
 
     func send(
         _ text: String, attachments: [String] = [], toPane paneId: String, in workspace: Workspace, clearingContext: Bool
     ) async throws -> String {
-        try await enqueue(
-            "enqueue-pane \(quoted(workspace.id)) \(quoted(paneId)) \(clearingContext ? "clear" : "keep")",
+        guard valid(paneId: paneId) else { throw MacLinkError.commandFailed(status: 2, stderr: "invalid pane: \(paneId)") }
+        let script = try await queue.script(using: self)
+        return try await enqueue(
+            script, ["--workspace", workspace.id, "--pane", paneId] + (clearingContext ? [] : ["--keep-context"]),
             prompt: PromptEnvelope.forTab(text, attachments: attachments))
     }
 
     func startMain(of workspace: Workspace) async throws -> String {
+        let script = try await queue.script(using: self)
+        return try await enqueue(script, ["--workspace", workspace.id, "--label", workspace.label, "--start"], prompt: "")
+    }
+
+    private func enqueue(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
         try await installScript()
-        let label = Data(workspace.label.utf8).base64EncodedString()
-        let result = try await link.run("/bin/sh \(Self.script) start \(quoted(workspace.id)) \(quoted(label))", replayable: false)
+        let command = "\(script.invocation) enqueue \(arguments.map(ShellWord.quoted).joined(separator: " "))"
+        let result = try await queued(link.run(command, input: Data(prompt.utf8), replayable: false), by: script)
         guard result.exitStatus == 0 else { throw failure(result) }
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func enqueue(_ arguments: String, prompt: String) async throws -> String {
-        try await installScript()
-        let result = try await link.run("/bin/sh \(Self.script) \(arguments)", input: Data(prompt.utf8), replayable: false)
-        guard result.exitStatus == 0 else { throw failure(result) }
-        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func queued(_ result: CommandResult, by script: QueueScript) async -> CommandResult {
+        if result.exitStatus == Self.commandNotFound { await queue.forget(script) }
+        return result
+    }
+
+    private static let commandNotFound: Int32 = 127
+
+    private func valid(paneId: String) -> Bool {
+        paneId.wholeMatch(of: #/[A-Za-z0-9]+:[A-Za-z0-9]+/#) != nil
     }
 
     func jobs() async throws -> [DispatchJob] {
-        let result = try await link.run("[ -f \(Self.script) ] && /bin/sh \(Self.script) status || true")
+        guard let script = try? await queue.script(using: self) else { return [] }
+        let result = try await queued(link.run("\(script.invocation) status"), by: script)
         guard result.exitStatus == 0 else { throw failure(result) }
         return DispatchJob.parse(statusOutput: result.output)
     }
@@ -131,7 +133,8 @@ struct Dispatcher: Sendable {
     }
 
     func answer(toJob jobId: String) async throws -> Answer {
-        let result = try await link.run("/bin/sh \(Self.script) read-answer \(quoted(jobId))")
+        let script = try await queue.script(using: self)
+        let result = try await queued(link.run("\(script.invocation) read-answer \(ShellWord.quoted(jobId))"), by: script)
         guard result.exitStatus == 0 else { throw failure(result) }
         guard let answer = Answer(scriptOutput: result.output) else {
             throw MacLinkError.commandFailed(status: result.exitStatus, stderr: "unreadable answer")
@@ -154,11 +157,32 @@ struct Dispatcher: Sendable {
         guard result.exitStatus == 0 else { throw failure(result) }
     }
 
-    private func quoted(_ argument: String) -> String {
-        "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    func resolveQueueScript() async throws -> QueueScript {
+        let found = try await link.run(
+            "dispatcher=\"$(command -v herdr-dispatch)\" && printf '%s\\n' \"$dispatcher\" && /bin/bash \"$dispatcher\" version")
+        let lines = found.output.split(separator: "\n", maxSplits: 1).map(String.init)
+        let script = QueueScript.choose(
+            macPath: found.exitStatus == 0 ? lines.first : nil,
+            macVersion: found.exitStatus == 0 && lines.count == 2 ? HerdrDispatchVersion(versionOutput: lines[1]) : nil,
+            bundled: QueueScript.bundledVersion)
+        try await installScript()
+        if script.isCopy {
+            let installed = try await link.run("/bin/sh \(Self.script) install-dispatch", input: QueueScript.bundledCopy)
+            guard installed.exitStatus == 0 else { throw unavailable(installed) }
+        }
+        let relay = try await link.run(
+            "/bin/sh \(Self.script) configure-relay \(script.path)", input: Data(PromptEnvelope.relayTemplate(answeringWith: script).utf8))
+        guard relay.exitStatus == 0 else { throw failure(relay) }
+        return script
     }
 
     private func failure(_ result: CommandResult) -> MacLinkError {
         .commandFailed(status: result.exitStatus, stderr: result.errorOutput)
+    }
+
+    private func unavailable(_ result: CommandResult) -> MacLinkError {
+        .commandFailed(
+            status: result.exitStatus,
+            stderr: "herdr-dispatch missing or too old on the Mac, and its copy could not be installed: \(result.errorOutput)")
     }
 }

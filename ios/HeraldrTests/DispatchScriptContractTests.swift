@@ -3,9 +3,9 @@ import Testing
 
 @testable import Heraldr
 
-@Suite("Contract between the app and dispatch.sh")
+@Suite("Contract between the app and herdr-dispatch")
 struct DispatchScriptContractTests {
-    @Test("dispatch.sh status lines become the sends shown by the app")
+    @Test("herdr-dispatch status lines become the sends shown by the app")
     func statusLines() {
         let jobs = DispatchJob.parse(
             statusOutput: """
@@ -60,23 +60,38 @@ struct DispatchScriptContractTests {
         #expect(DispatchJob.parse(statusOutput: "").isEmpty)
     }
 
-    @Test("the Home relay wraps the request exactly as the app does for a project")
-    func relayEnvelopeMatchesApp() throws {
-        let script = String(decoding: Dispatcher.bundledScript, as: UTF8.self)
-        let heredoc = try #require(script.firstMatch(of: #/standard_envelope\(\) \{\n  cat <<EOF\n(?<body>.*?)\nEOF\n/#.dotMatchesNewlines()))
-        let project = Workspace(id: "w5", number: 5, label: "Naïve search")
+    @Test("a job of another sender on the Mac, neither to a -main nor to a pane, is not listed by the app")
+    func foreignJobs() {
+        let jobs = DispatchJob.parse(
+            statusOutput: "a\tw1\tci-fix-navette\tqueued\t\t\tsend\nb\tw1\thome-main\tqueued\t\t\tsend\nc\tw1\tw1:p3\tsent\t\t\tsend\n")
 
-        let shellBody = heredoc.body.replacingOccurrences(of: "\\`", with: "`").replacingOccurrences(of: "\\$", with: "$")
-        #expect(PromptEnvelope.wrap("Add a subtitle", for: project) == shellBody.replacingOccurrences(of: "$1", with: "Add a subtitle"))
+        #expect(jobs.map(\.id) == ["b", "c"])
     }
 
-    @Test("Home and a project both know how to hand the answer to a simple question back to the send that asked it")
+    @Test("the Home relay wraps the request exactly as the app does for a project")
+    func relayEnvelopeMatchesApp() {
+        let project = Workspace(id: "w5", number: 5, label: "Naïve search")
+
+        for script in [QueueScript.copy, .onMac(at: "/Users/me/dotfiles/bin/herdr-dispatch")] {
+            let relayed = PromptEnvelope.relayTemplate(answeringWith: script)
+                .replacingOccurrences(of: PromptEnvelope.requestPlaceholder, with: "Add a subtitle")
+            #expect(PromptEnvelope.wrap("Add a subtitle", for: project, answeringWith: script) == relayed)
+        }
+    }
+
+    @Test("Home and a project hand the answer to a simple question back through the herdr-dispatch the app sends with")
     func answerCommand() {
         let home = Workspace(id: "wA", number: 1, label: "Home")
         let project = Workspace(id: "w5", number: 5, label: "Naïve search")
+        let mac = QueueScript.onMac(at: "/Users/me/dotfiles/bin/herdr-dispatch")
 
         for workspace in [home, project] {
-            #expect(PromptEnvelope.wrap("x", for: workspace).contains("dispatch.sh\" answer \(PromptEnvelope.jobIdPlaceholder)"))
+            #expect(
+                PromptEnvelope.wrap("x", for: workspace, answeringWith: mac)
+                    .contains("`/bin/bash '/Users/me/dotfiles/bin/herdr-dispatch' answer \(PromptEnvelope.jobIdPlaceholder)`"))
+            #expect(
+                PromptEnvelope.wrap("x", for: workspace, answeringWith: .copy)
+                    .contains("`/bin/bash \"$HOME/.local/state/heraldr/herdr-dispatch\" answer \(PromptEnvelope.jobIdPlaceholder)`"))
         }
         #expect(!PromptEnvelope.forTab("x").contains("answer"))
     }
@@ -86,8 +101,8 @@ struct DispatchScriptContractTests {
         let home = Workspace(id: "wA", number: 1, label: "Home")
         let project = Workspace(id: "w5", number: 5, label: "Naïve search")
 
-        #expect(PromptEnvelope.wrap("x", for: home).contains("dispatch.sh\" relay"))
-        #expect(!PromptEnvelope.wrap("x", for: project).contains("relay"))
+        #expect(PromptEnvelope.wrap("x", for: home, answeringWith: .copy).contains("heraldr.sh\" relay"))
+        #expect(!PromptEnvelope.wrap("x", for: project, answeringWith: .copy).contains("relay"))
     }
 
     @Test("a send to a tab warns about possible dictation, without instructions or /start")
@@ -112,16 +127,58 @@ struct DispatchScriptContractTests {
             - /Users/me/.local/state/heraldr/attachments/b.jpg
             """
 
-        #expect(PromptEnvelope.wrap("The button overflows\n", attachments: paths, for: project) == PromptEnvelope.wrap(cited, for: project))
+        #expect(
+            PromptEnvelope.wrap("The button overflows\n", attachments: paths, for: project, answeringWith: .copy)
+                == PromptEnvelope.wrap(cited, for: project, answeringWith: .copy))
         #expect(PromptEnvelope.forTab("The button overflows", attachments: paths).hasSuffix(cited))
     }
 
     @Test("Home relays the paths of attached screenshots with the request")
     func homeRelaysAttachments() {
         let home = Workspace(id: "wA", number: 1, label: "Home")
-        let prompt = PromptEnvelope.wrap("x", attachments: ["/tmp/a.jpg"], for: home)
+        let prompt = PromptEnvelope.wrap("x", attachments: ["/tmp/a.jpg"], for: home, answeringWith: .copy)
 
         #expect(prompt.contains("- /tmp/a.jpg"))
         #expect(prompt.contains("followed by the paths of the attached screenshots"))
+    }
+}
+
+@Suite("Choice between the herdr-dispatch of the Mac and the app's copy")
+struct QueueScriptChoiceTests {
+    let bundled = HerdrDispatchVersion(version: [1, 1, 0], protocolNumber: 1)
+    let macPath = "/Users/me/dotfiles/bin/herdr-dispatch"
+
+    func choice(_ versionOutput: String?, at path: String? = nil) -> QueueScript {
+        QueueScript.choose(
+            macPath: versionOutput == nil ? nil : path ?? macPath, macVersion: versionOutput.flatMap(HerdrDispatchVersion.init(versionOutput:)),
+            bundled: bundled)
+    }
+
+    @Test("the Mac's script speaking the same protocol, as recent or newer than the copy, is used")
+    func macScriptUsed() {
+        #expect(choice("herdr-dispatch 1.1.0\njob-format 2\nprotocol 1\n") == .onMac(at: macPath))
+        #expect(choice("herdr-dispatch 1.10.0\njob-format 3\nprotocol 1\nsomething new\n") == .onMac(at: macPath))
+    }
+
+    @Test("an older Mac script, another protocol, an unreadable version or no script at all: the copy is used")
+    func copyUsed() {
+        #expect(choice("herdr-dispatch 1.0.9\njob-format 2\nprotocol 1\n") == .copy)
+        #expect(choice("herdr-dispatch 2.0.0\njob-format 3\nprotocol 2\n") == .copy)
+        #expect(choice("herdr-dispatch 9.0.0\njob-format 1\n") == .copy)
+        #expect(choice("command not found") == .copy)
+        #expect(choice(nil) == .copy)
+    }
+
+    @Test("a Mac script found as a shell function or through a relative PATH entry is not reusable: the copy is used")
+    func relativeScriptPath() {
+        let current = "herdr-dispatch 1.1.0\njob-format 2\nprotocol 1\n"
+
+        #expect(choice(current, at: "herdr-dispatch") == .copy)
+        #expect(choice(current, at: "bin/herdr-dispatch") == .copy)
+    }
+
+    @Test("the copy embedded in the app declares its version and protocol")
+    func bundledVersion() {
+        #expect(QueueScript.bundledVersion.protocolNumber != nil)
     }
 }

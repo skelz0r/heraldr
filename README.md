@@ -88,9 +88,10 @@ flowchart LR
 - The Claudes run in yolo mode (`--dangerously-skip-permissions`), with
   Remote Control on so they can be reached from the Claude app.
 - Nothing runs permanently on the Mac: the app goes through SSH, using
-  herdr's API and a queue script (`dispatch.sh`) that it reinstalls on
-  every send. A request sent to a busy Claude waits on the Mac until it
-  is done, in order.
+  herdr's API and the Mac's queue script (`herdr-dispatch`, or the
+  copy the app installs when the Mac has none or an older one). A
+  request sent to a busy Claude waits on the Mac until it is done, in
+  order, behind the other senders of the Mac.
 
 `/start` is a personal Claude Code skill, not part of this repository.
 
@@ -149,6 +150,9 @@ context and takes your review as one more message.
 
 - An iPhone on iOS 26 (dictation cleanup uses Apple Intelligence)
 - A Mac running herdr and Claude Code, with Remote Login (SSH) enabled
+- `dclaude` in the PATH of the Mac's login shell: the queue
+  (`herdr-dispatch`) starts every missing `-main` through it, which
+  picks the Claude account of the project's folder
 - Xcode 26 and an Apple developer team to sign the app
 
 ## Setup

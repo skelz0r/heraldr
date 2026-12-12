@@ -44,6 +44,7 @@ private func world(
             .init(id: "wA:t1", workspaceId: "wA", number: 1, label: "claude"),
             .init(id: "wS:t1", workspaceId: "wS", number: 1, label: "claude"),
             .init(id: "wS:t2", workspaceId: "wS", number: 2, label: "login-2fa"),
+            .init(id: "wM:t3", workspaceId: "wM", number: 1, label: "claude"),
         ],
         agents: agents, jobs: jobs, failures: failures)
 }
@@ -70,14 +71,14 @@ struct SendNoticeTests {
         #expect(session.model.notice?.detail == "The Mac clears Claude's context, then hands it the request.")
     }
 
-    @Test("without agent: the Mac starts Claude in tab 1 under the agent name")
+    @Test("without agent: the Mac starts Claude in the first tab under the agent name")
     func missingAgent() async throws {
         let session = await Session(world())
 
         try await session.model.send("Add a subtitle", to: Target(session.workspace("wM")))
 
         #expect(session.model.notice?.title == "Sent to Naïve search")
-        #expect(session.model.notice?.detail == "The Mac starts Claude in tab 1, named naive-search-main, then hands it the request.")
+        #expect(session.model.notice?.detail == "The Mac starts Claude in the first tab, named naive-search-main, then hands it the request.")
     }
 
     @Test("to a renamed workspace: the existing -main gets the request, no other one is started")
@@ -120,9 +121,22 @@ struct SendNoticeTests {
         try await session.model.send("Start over", to: target, clearingContext: true)
         #expect(session.model.notice?.detail == "The Mac clears Claude's context, then hands it the request.")
         #expect(
-            await session.mac.commands.filter { $0.hasPrefix("enqueue-pane") } == [
-                "enqueue-pane wS wS:p9 keep", "enqueue-pane wS wS:p9 clear",
+            await session.mac.commands.filter { $0.contains("--pane") } == [
+                "enqueue --workspace wS --pane wS:p9 --keep-context", "enqueue --workspace wS --pane wS:p9",
             ])
+    }
+
+    @Test("to a tab whose Claude reports no pane id: refused, never handed to the -main of the workspace")
+    func tabWithoutPaneId() async throws {
+        var claude = tabClaude("idle")
+        claude.paneId = ""
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle"), claude]))
+        let target = Target(try session.workspace("wS"), tab: try session.tab("wS:t2"))
+
+        await #expect(throws: (any Error).self) {
+            try await session.model.send("Start over", to: target, clearingContext: true)
+        }
+        #expect(await session.mac.commands.allSatisfy { !$0.hasPrefix("enqueue") })
     }
 }
 
@@ -223,7 +237,7 @@ struct SendImagesTests {
         try await session.model.send("The button overflows", images: [Data([1]), Data([2])], to: Target(session.workspace("wS")))
 
         let commands = await session.mac.commands.filter { $0.hasPrefix("attach") || $0.hasPrefix("enqueue") }
-        #expect(commands == ["attach jpg", "attach jpg", "enqueue wS QWNtZQ=="])
+        #expect(commands == ["attach jpg", "attach jpg", "enqueue --workspace wS --label Acme"])
         let prompt = try #require(await session.mac.prompts.first)
         #expect(
             prompt.contains(
@@ -266,7 +280,7 @@ struct RefreshTests {
         await session.model.refresh()
 
         #expect(session.model.connection == .online)
-        #expect(session.model.tabs.map(\.id) == ["wA:t1", "wS:t1", "wS:t2"])
+        #expect(session.model.tabs.map(\.id) == ["wA:t1", "wS:t1", "wM:t3", "wS:t2"])
         #expect(session.model.targetState(for: try session.workspace("wS")) == .agent(.working, workingOnOurRequest: false))
     }
 
@@ -364,8 +378,8 @@ struct ResendTests {
         await session.model.resend(entry)
 
         #expect(
-            await session.mac.commands.filter { $0.hasPrefix("enqueue-pane") || $0.hasPrefix("attach") } == [
-                "attach jpg", "enqueue-pane wS wS:p9 clear", "enqueue-pane wS wS:p9 clear",
+            await session.mac.commands.filter { $0.contains("--pane") || $0.hasPrefix("attach") } == [
+                "attach jpg", "enqueue --workspace wS --pane wS:p9", "enqueue --workspace wS --pane wS:p9",
             ])
         #expect(session.model.history.entries.count == 2)
         #expect(session.model.history.entries.first?.attachments == entry.attachments)
@@ -464,7 +478,7 @@ struct ConnectionTests {
     func staleLinkSend() async throws {
         let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
         while case .changesPending = session.model.lexiconBackup { await Task.yield() }
-        await session.mac.goStale(failingAt: "install")
+        await session.mac.goStale()
 
         try await session.model.send("Fix the bug", to: Target(session.workspace("wS")))
 
@@ -576,7 +590,7 @@ struct NotificationAnswerTests {
 @MainActor
 @Suite("Starting the -main of a workspace from the grid")
 struct StartMainTests {
-    @Test("without a -main: the Mac starts Claude in tab 1 under the agent name, nothing goes to the history")
+    @Test("without a -main: the Mac starts Claude in the first tab under the agent name, nothing goes to the history")
     func startsMissingMain() async throws {
         let session = await Session(world())
         let acme = try session.workspace("wS")
@@ -584,11 +598,11 @@ struct StartMainTests {
 
         await session.model.startMain(of: acme)
 
-        #expect(await session.mac.commands.filter { $0.hasPrefix("start") } == ["start wS QWNtZQ=="])
+        #expect(await session.mac.commands.filter { $0.hasSuffix("--start") } == ["enqueue --workspace wS --label Acme --start"])
         #expect(await session.mac.prompts.isEmpty)
         #expect(session.model.notice?.kind == .sent)
         #expect(session.model.notice?.title == "Starting Claude in Acme")
-        #expect(session.model.notice?.detail == "The Mac starts Claude in tab 1, named acme-main.")
+        #expect(session.model.notice?.detail == "The Mac starts Claude in the first tab, named acme-main.")
         #expect(session.model.targetState(for: acme) == .agent(.idle, workingOnOurRequest: false))
         #expect(session.model.history.entries.isEmpty)
     }
@@ -676,5 +690,66 @@ struct StartMainTests {
         await starting.value
 
         #expect(session.model.notice == nil)
+    }
+}
+
+@MainActor
+@Suite("Queue script used on the Mac")
+struct QueueScriptOnMacTests {
+    @Test("a Mac with a herdr-dispatch as recent as the app's copy keeps its own, and Claude answers through it")
+    func macScriptKept() async throws {
+        var scenario = world(agents: [main("acme-main", in: "wS", "idle")])
+        scenario.macDispatchVersion = "herdr-dispatch 99.0.0\njob-format 9\nprotocol \(QueueScript.bundledVersion.protocolNumber ?? 0)"
+        let session = await Session(scenario)
+
+        try await session.model.send("Why is the cache slow?", to: Target(session.workspace("wS")))
+
+        let mac = QueueScript.onMac(at: "/Users/me/dotfiles/bin/herdr-dispatch")
+        #expect(await !session.mac.commands.contains("install-dispatch"))
+        #expect(await session.mac.queueScripts.allSatisfy { $0 == "mac" })
+        #expect(await session.mac.queueScripts.isEmpty == false)
+        #expect(await session.mac.prompts.first?.contains("`/bin/bash '/Users/me/dotfiles/bin/herdr-dispatch' answer {{job_id}}`") == true)
+        #expect(await session.mac.relay?.dispatcher == "/Users/me/dotfiles/bin/herdr-dispatch")
+        #expect(await session.mac.relay?.template == PromptEnvelope.relayTemplate(answeringWith: mac))
+    }
+
+    @Test("a script gone from the Mac is looked up again at the next refresh, never used forever")
+    func vanishedScript() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
+        await session.mac.update { $0.failures = ["status": "127:herdr-dispatch: No such file or directory"] }
+        await session.model.refresh()
+        await session.mac.update { $0.failures = nil }
+
+        await session.model.refresh()
+
+        #expect(await session.mac.commands.filter { $0 == "version" }.count == 2)
+        #expect(session.model.connection == .online)
+    }
+
+    @Test("a Mac without herdr-dispatch gets the app's copy, and Claude answers through the copy")
+    func copyInstalled() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
+
+        try await session.model.send("Why is the cache slow?", to: Target(session.workspace("wS")))
+
+        #expect(await session.mac.commands.filter { $0 == "install-dispatch" }.count == 1)
+        #expect(await session.mac.queueScripts.allSatisfy { $0 == "copy" })
+        #expect(await session.mac.relay?.template == PromptEnvelope.relayTemplate(answeringWith: .copy))
+        #expect(
+            await session.mac.prompts.first?.contains("`/bin/bash \"$HOME/.local/state/heraldr/herdr-dispatch\" answer {{job_id}}`") == true)
+    }
+
+    @Test("without herdr-dispatch on the Mac and with its copy refused, the send fails with the reason, the screen stays online")
+    func noQueueScript() async throws {
+        let session = await Session(world(failures: ["install-dispatch": "1:disk full"]))
+
+        await #expect(throws: MacLinkError.self) {
+            try await session.model.send("Request", to: Target(try session.workspace("wS")))
+        }
+
+        #expect(session.model.connection == .online)
+        #expect(
+            session.model.history.entries.first?.error
+                == "Command refused by the Mac (1): herdr-dispatch missing or too old on the Mac, and its copy could not be installed: disk full")
     }
 }

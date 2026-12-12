@@ -8,7 +8,7 @@ import UserNotifications
 struct PushContractTests {
     private final class BundleMarker {}
 
-    @Test("the device registers in the format dispatch.sh register-push accepts")
+    @Test("the device registers in the format heraldr.sh register-push accepts")
     func registration() throws {
         let device = try #require(PushDevice(token: Data((0..<32).map { UInt8($0 * 7) })))
 
@@ -41,7 +41,7 @@ struct PushContractTests {
         #expect(question.sessionURL == nil)
     }
 
-    @Test("a tap on an answer sent by dispatch.sh answer opens the answer of the send, not the Claude session")
+    @Test("a tap on an answer handed in with herdr-dispatch answer opens the answer of the send, not the Claude session")
     func answer() throws {
         let tap = try #require(
             NotificationTap(userInfo: [

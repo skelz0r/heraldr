@@ -103,7 +103,7 @@ will do:
 
 | State | Title | Next send |
 | --- | --- | --- |
-| no `-main` agent in this workspace | No agent yet | A send will start Claude in tab 1, named `<slug>-main`. |
+| no `-main` agent in this workspace | No agent yet | A send will start Claude in the first tab, named `<slug>-main`. |
 | several `-main` agents, none named `<slug>-main`, even with a queued send | Several -main Claudes | A send will fail: keep only one of <names>, or name it `<slug>-main`. |
 | send queued or in progress to this agent | Sending… | A new send will go out right after. |
 | start from the grid queued or in progress (§6.6), no send queued | Starting Claude… | A send will go out once it has started. |
@@ -523,13 +523,20 @@ the Action button leads to the dictation on Home (§5.3).
 Target: the workspace's `-main` (§6.4), resolved by the Mac at send
 time. A send to a tab follows §6.3.
 
-1. agent missing: split of a pane of tab 1 (cwd of that pane) and
-   Claude started in yolo mode, named `<slug>-main`, Remote Control
-   name `<label>—main` (`~` becomes `home`), once the new pane's shell
-   is at its prompt (a slow shell rc is waited for, 60 s at most); if
-   Claude does not start, the send fails with the herdr reason
-   ("agent start: …") and the new pane is closed
-2. agent `idle` or `done`: `/clear`, then the wrapped prompt
+The queue is `herdr-dispatch` (§8.2), shared with the other senders
+of the Mac (scheduled jobs, CI): one queue per agent, whoever sends,
+so a send from the iPhone waits behind theirs and never goes out at
+the same time.
+
+1. agent missing: split of a pane of the workspace's first tab, the
+   leftmost one (cwd of its first pane), and Claude started there with
+   `dclaude` (the Claude account of that folder, yolo mode), named
+   `<slug>-main`, Remote Control name `<label>—main` (`~` becomes
+   `home`); no Claude seen in the pane within 60 s: the send fails
+   ("agent start: …"), the pane stays open
+2. agent `idle` or `done`: Ctrl+C to wipe any draft left in its input,
+   `/clear`, its herdr name given back if herdr dropped it with the old
+   session, then the wrapped prompt
 3. agent `working` or `blocked`: the send waits on the Mac and goes
    out as soon as it is `idle` or `done` again
 4. several sends to the same agent go out in order, each preceded by
@@ -539,13 +546,17 @@ time. A send to a tab follows §6.3.
    the send fails
 6. several `-main` agents with none named `<slug>-main`: the send is
    refused, nothing is queued or started
+7. a `-main` whose session is registered under another Claude account
+   than the one of its folder is never reused: its name is cleared and
+   a new `-main` is started as in point 1; a `-main` whose session no
+   account registry knows is reused
 
 Notice after the send (5 s, closed on tap; a notice replacing another
 one stays 5 s in turn):
 
 | Agent at send time | Notice |
 | --- | --- |
-| missing | Sent to <label> — The Mac starts Claude in tab 1, named <agent>, then hands it the request. |
+| missing | Sent to <label> — The Mac starts Claude in the first tab, named <agent>, then hands it the request. |
 | `idle` or `done` | Sent to <label> — The Mac clears Claude's context, then hands it the request. |
 | start from the grid in progress (§6.6), no send queued | Queued for <label> — The request goes out as soon as Claude has started. |
 | other, or send already queued | Queued for <label> — Claude is busy: the request goes out as soon as it is done. |
@@ -609,14 +620,17 @@ Instructions:
 - explore the code to understand the request, change nothing here
 - if the request is ambiguous, ask your questions with AskUserQuestion
 - if it is a simple question with no work to do: answer without
-  /start using `/bin/sh "$HOME/.local/state/heraldr/dispatch.sh" answer
-  <job_id>`, with on standard input a one-sentence summary, a blank
-  line, then the full answer in markdown
+  /start using `<herdr-dispatch> answer <job_id>`, with on standard
+  input a one-sentence summary, a blank line, then the full answer in
+  markdown
 - otherwise, you must finish by dispatching the work with /start
 ```
 
 `<job_id>` is written `{{job_id}}` by the app and replaced by the job
-id when `dispatch.sh` creates it (§8.2).
+id when `herdr-dispatch` creates it (§8.2). `<herdr-dispatch>` is the
+script the app sends with: `/bin/bash '<path on the Mac>'`, or
+`/bin/bash "$HOME/.local/state/heraldr/herdr-dispatch"` for the app's
+copy (§8.2).
 
 ### 6.2 Send to Home
 
@@ -635,7 +649,7 @@ Instructions:
 - if it is a simple question with no work to do: answer it yourself,
   without relay or /start, exploring whatever you need (including the
   target project), then hand in your answer using
-  `/bin/sh "$HOME/.local/state/heraldr/dispatch.sh" answer <job_id>`,
+  `<herdr-dispatch> answer <job_id>`,
   with on standard input a one-sentence summary, a blank line, then
   the full answer in markdown
 - otherwise, identify the target project among the open herdr
@@ -644,7 +658,7 @@ Instructions:
 - if several projects could match, ask with AskUserQuestion before any
   relay
 - if a project is targeted, relay the request to it then stop, without
-  /start: `/bin/sh "$HOME/.local/state/heraldr/dispatch.sh" relay
+  /start: `/bin/sh "$HOME/.local/state/heraldr/heraldr.sh" relay
   <workspace_id>` with on standard input the original request, fixed
   for obvious transcription errors, completed with the answers to your
   questions and followed by the paths of the attached screenshots if
@@ -676,14 +690,19 @@ none).
 
    <text>
    ```
-2. `/clear` before the text only if "Send /clear first" is checked
+2. Ctrl+C before the text, which wipes a draft left in Claude's input
+   even when the context is kept, then `/clear` only if "Send /clear
+   first" is checked
 3. Claude `working` or `blocked`: same queue as for the `main`, the
    send waits for `idle` or `done`, order kept
 4. Claude is never started: a pane that no longer hosts a Claude,
    that belongs to another workspace or whose Claude has a herdr name
-   (a moved `-main`, which has its own queue) makes the send fail;
-   checked when the job is picked up and right before sending, after
-   the wait
+   (a moved `-main`, which has its own queue) makes the send fail, as
+   does a Claude whose session is registered under another account
+   than the one of its folder; checked when the job is picked up and
+   right before sending, after the wait. A `pane_id` outside
+   `[A-Za-z0-9]+:[A-Za-z0-9]+` is refused by the app before reaching
+   the Mac
 
 ### 6.4 Naming
 
@@ -700,7 +719,7 @@ none).
   - examples: `home-main` (`~`, `🏠 Home`), `heraldr-main`
     (`📯 Heraldr`), `naive-search-main` (`Naïve search`),
     `acme_app-main`, `w-2025-roadmap-main`; vectors shared by the app
-    and `dispatch.sh` in `mac/test/agent-names.tsv`
+    and `herdr-dispatch` in `mac/test/agent-names.tsv`
   - herdr constraint: `[a-z][a-z0-9_-]{0,31}`, unique among live
     agents
 - Claude session (Remote Control, visible in Claude mobile):
@@ -712,7 +731,7 @@ The `-main` decides, from the instructions (§6.1, §6.2), that a
 request is a simple question: the app offers no choice.
 
 1. it explores without changing anything, without /start, and hands in
-   its answer through `dispatch.sh answer <job_id>`: first line the
+   its answer through `herdr-dispatch answer <job_id>`: first line the
    summary, then the full answer in markdown
 2. the Mac keeps the answer with the job and pushes a notification
    (§7)
@@ -740,19 +759,19 @@ summary. The sheet closes the history and settings if they are open.
 without sending it anything, to have it ready on the Mac:
 
 1. a `start` job (§8.2) in the queue of the `-main` resolved as for a
-   send (§6.4): the Mac creates it as in §6 point 1 (tab 1, yolo,
-   `<slug>-main`, Remote Control name, wait for the shell prompt), with
-   no `/clear` nor prompt; a `-main` already there when the job is
-   processed: done, nothing started
+   send (§6.4): the Mac creates it as in §6 point 1 (first tab, yolo,
+   `<slug>-main`, Remote Control name), with no `/clear` nor prompt; a
+   `-main` already there when the job is processed: done, nothing
+   started, unless it runs on another account (§6 point 7)
 2. a send queued after it waits for the start, then goes out to the
    same Claude with its `/clear` (§6 point 4): never a second Claude
 3. several `-main` agents with none named `<slug>-main`: refused,
    nothing queued
-4. notice "Starting Claude in <label>" — "The Mac starts Claude in tab
-   1, named <agent>."; refused by the Mac or Mac unreachable: "Claude
+4. notice "Starting Claude in <label>" — "The Mac starts Claude in the
+   first tab, named <agent>."; refused by the Mac or Mac unreachable: "Claude
    not started in <label>" with the reason
 5. a start that turns `failed` (Claude does not start: "agent start:
-   …", new pane closed) shows "Claude not started in <label>" with its
+   …") shows "Claude not started in <label>" with its
    reason, only once; tracked until the app quits, or seen on the Mac
    at the previous refresh; with other failures at the same refresh,
    it counts in "<n> sends failed"
@@ -802,8 +821,9 @@ without sending it anything, to have it ready on the Mac:
 - a notification goes out when a `-main` hands in its answer to a
   simple question (§6.5): title = the send's label, subtitle "Answer",
   body = summary, truncated to 178 characters ("…"); tap: the answer
-  sheet, never the Claude app. Without a registered iPhone, the
-  answer is kept without a notification
+  sheet, never the Claude app. It is pushed by the `answered` hook of
+  `herdr-dispatch`, installed by `register-push` (§8.2); without a
+  registered iPhone, the answer is kept without a notification
 - notification received with the app open: banner, list and sound
 - tap: the agent's workspace becomes the target, then the session
   opens in the Claude app. If the link is missing or the Claude app
@@ -812,12 +832,18 @@ without sending it anything, to have it ready on the Mac:
 
 ## 8. Contract with the Mac
 
-The app only talks to the Mac over SSH, and this contract changes on
-both sides at once: the script is reinstalled by the app before each
-`enqueue`, `start`, `register-push`, `lexicon-get`, `lexicon-put` and
-`journal-append`, the hook with `register-push`. `status` reads the
-already installed script, which may come from a previous version of
-the app: its output stays readable by the newer app.
+The app only talks to the Mac over SSH. Two scripts run there:
+
+- `herdr-dispatch`, the send queue, maintained in dotfiles and shared
+  with the other senders of the Mac; the app embeds a copy
+  (`mac/herdr-dispatch`, synced by `bin/vendor-dispatch`)
+- `heraldr.sh`, the app's own commands (relay, screenshots,
+  notifications, lexicon, journal), reinstalled by the app before each
+  `register-push`, `reply`, `lexicon-get`, `lexicon-put`,
+  `journal-append`, the first `attach` of a send, each `enqueue` (a
+  replayable command first, so a connection gone stale while composing
+  is redialed before the send, which is never replayed) and each
+  choice of `herdr-dispatch`; the hook with `register-push` and `reply`
 
 ### 8.1 herdr API (`herdr.sock`)
 
@@ -836,50 +862,102 @@ the app: its output stays readable by the newer app.
   of a list (expected field missing or of another type) is ignored
   without hiding the others
 
-### 8.2 `dispatch.sh`
+### 8.2 Scripts on the Mac
+
+#### Choice of `herdr-dispatch`
+
+On the first command that needs the queue after connecting (once per
+connection, shared by the commands that ask at the same time), the
+app runs `command -v herdr-dispatch` in the login shell of SSH, then
+`herdr-dispatch version`:
+
+```text
+herdr-dispatch <major>.<minor>.<patch>
+job-format <n>
+protocol <n>
+```
+
+Unknown lines are ignored. The app keeps the Mac's script when its
+`protocol` is the one of its copy and its version is the same or
+newer; otherwise (no script, other or missing `protocol`, older
+version, unreadable output, a path that is not absolute such as a
+shell function) it installs its copy as
+`~/.local/state/heraldr/herdr-dispatch` (`heraldr.sh
+install-dispatch`) and sends with it. Either way, it then hands the
+chosen script and the relay instructions to `heraldr.sh
+configure-relay`. Copy refused by the Mac: the choice fails, every
+send fails with "herdr-dispatch missing or too old on the Mac, and its
+copy could not be installed: <reason>", the jobs are read as empty and
+the screen stays online; the choice is retried at the next refresh. A
+queue command answered with code 127 (script gone from the Mac) drops
+the choice, made again by the next command.
+
+Both the Mac's script and the copy keep their state in
+`~/.local/state/herdr-dispatch`: one queue, one lock per agent. Jobs
+left in the former `~/.local/state/heraldr/jobs` are ignored.
+
+#### `herdr-dispatch` (protocol 1)
+
+Called as `/bin/bash <script> …`; arguments quoted by the app.
 
 | Command | Standard input | Output |
 | --- | --- | --- |
-| `install` | the script | nothing |
-| `enqueue <workspace_id> <label_base64>` | wrapped prompt | job id; code 2 with several `-main` agents and none `<slug>-main` (reason and names on stderr) |
-| `start <workspace_id> <label_base64>` | nothing | job id; code 2 for an empty label or several `-main` agents and none `<slug>-main` (reason and names on stderr) |
-| `enqueue-pane <workspace_id> <pane_id> <clear\|keep>` | raw text | job id; code 2 for a `pane_id` outside `[A-Za-z0-9]+:[A-Za-z0-9]+` or an unknown option |
-| `relay <workspace_id>` | raw request, without its surrounding whitespace as in the app | job id; code 2 to Home, an unknown workspace, an empty request or several `-main` agents and none `<slug>-main` |
-| `attach <jpg\|png>` | an image | absolute path of the file kept on the Mac; code 2 for an empty image, one over 20 MB, or another extension; code 1 without a path when the Mac cannot write it |
-| `answer <job_id>` | summary on the first line, blank line, full answer | nothing; code 2 for an unknown job or an empty first line; notification refused: answer kept, reason on stderr, code 0 |
+| `enqueue --workspace <id> --label <label>` | wrapped prompt | job id; code 2 with several `-main` agents and none `<slug>-main` (reason and names on stderr), or an empty prompt |
+| `enqueue --workspace <id> --pane <pane_id> [--keep-context]` | raw text | job id; `/clear` first unless `--keep-context`; code 2 for a `pane_id` outside `[A-Za-z0-9]+:[A-Za-z0-9]+` |
+| `enqueue --workspace <id> --label <label> --start` | not read | job id of a `start` job (§6.6); code 2 as for a send |
+| `answer <job_id>` | summary on the first line, blank line, full answer | nothing; code 2 for an id outside `[0-9]{14}-[0-9]+-[0-9a-f]{8}`, an unknown job or an empty first line; then runs the `answered` hook, whose failure leaves the answer kept, reason on stderr, code 0 |
 | `read-answer <job_id>` | nothing | the answer as handed in; code 2 without an answer |
-| `status` | nothing | one line per job: `id`, `workspace_id`, `agent`, `state`, `error`, `answered` (empty without an answer), `kind` (`send` or `start`), tab-separated |
-| `register-push <token> <sandbox\|production> <topic> <team_id>` | the hook | nothing; code 2 for an empty hook, the installed one kept |
+| `status` | nothing | one line per job of the Mac: `id`, `workspace_id`, `agent`, `state`, `error`, `answered` (empty without an answer), `kind` (`send` or `start`), tab-separated |
+| `version` | nothing | see above |
+
+- the `-main` is resolved through `herdr agent list` (§6.4); without
+  a `-main`, the job targets `<slug>-main`, created when processed
+- `agent`: name of the resolved `-main`, or `pane_id` for a send to a
+  tab. The app reads only the jobs whose `agent` ends with `-main` or
+  holds a `:`; the others (a Claude a job of the Mac opens in a new
+  tab) are ignored. A job of another sender to a `-main` counts like
+  a send of the app: it makes the target "Queued", and its failure is
+  announced if the app saw it at the previous refresh
+- `state`: `queued`, `sending`, `sent`, `failed`; the app ignores a
+  line with an unknown state
+- `error`: on one line, tabs and line breaks replaced by spaces,
+  invalid UTF-8 replaced
+- `answered`, `kind`: missing or unknown, the app reads an unanswered
+  send
+- a `start` job turns `sent` once Claude is started, or right away
+  when the `-main` already exists; it does not wait for the `-main` to
+  be idle
+- `{{job_id}}` in the prompt becomes the job id
+- `sent` jobs disappear after an hour, `failed` ones after a day,
+  those with an answer seven days after it; an answer handed in after
+  its job disappeared is refused
+- hook `~/.local/state/herdr-dispatch/hooks/answered`, written by
+  `heraldr.sh register-push`: run with the job id, the job folder in
+  `HERDR_DISPATCH_JOB_DIR`, whose files `agent`, `workspace_id`,
+  `label` and `answer` it reads to push the notification (§7)
+
+#### `heraldr.sh`
+
+Called as `/bin/sh "$HOME/.local/state/heraldr/heraldr.sh" …`.
+
+| Command | Standard input | Output |
+| --- | --- | --- |
+| `install` | the script | nothing; code 2 for an empty input |
+| `install-dispatch` | the copy of `herdr-dispatch` | nothing, installed as `~/.local/state/heraldr/herdr-dispatch`; code 2 for an empty input |
+| `configure-relay <herdr-dispatch path>` | instructions of §6.1 with `{{request}}` in place of `<text>` | nothing; code 2 for a path that is not executable |
+| `relay <workspace_id>` | raw request | job id; the request, without its surrounding whitespace as in the app, replaces `{{request}}` in the configured instructions, sent with `herdr-dispatch enqueue --workspace <id> --label <label of the workspace>`; code 2 to Home, an unknown workspace or one whose number cannot be read, an empty request, before any `configure-relay` ("relay not configured: open the app once") or as `enqueue` |
+| `attach <jpg\|png>` | an image | absolute path of the file kept on the Mac; code 2 for an empty image, one over 20 MB, or another extension; code 1 without a path when the Mac cannot write it |
+| `register-push <token> <sandbox\|production> <topic> <team_id>` | the hook | nothing; also writes the `answered` hook of `herdr-dispatch`; code 2 for an empty hook, the installed one kept |
 | `reply <pane_id> <question_id> <option>` | the hook | nothing; types the option in the pane once the screen is read again; code 3 when the pane is no longer a `blocked` agent or shows another question (reason on stderr, nothing typed); code 2 for an empty hook (the installed one kept), a pane that is not a `-main`, a malformed argument or an option not offered by the notification; code 1 when the pane did not take the answer; once typed, a next question that cannot be notified only adds a line on stderr, code 0 |
 | `lexicon-get` | nothing | the lexicon backup as written, nothing without a backup (code 0) |
 | `lexicon-put` | the lexicon (JSON of §5.2) | nothing; code 2 for an input without a readable integer `version`, previous backup intact |
 | `journal-append` | dictation journal entries (§5.2), one JSON line each | nothing; code 2 for an empty entry, one that is not a JSON object, without an integer `version` or without an `id` in `[A-Za-z0-9-]{1,64}`, journal intact and nothing from the send appended; code 1 when the journal cannot be written or stays held by another append for more than 10 s |
 
-- `enqueue` and `relay` resolve the workspace's `-main` (§6.4) through
-  `herdr agent list`; without a `-main`, the job targets
-  `<slug>-main`, created when processed
-- `agent`: name of the resolved `-main`, or `pane_id` for a send to a
-  tab (an older app counts it in the workspace); the app counts for
-  the `-main` any job whose `agent` has no `:`
-- `state`: `queued`, `sending`, `sent`, `failed`; the app ignores a
-  line with an unknown state
-- `error`: on one line, tabs and line breaks replaced by spaces
-- `answered`: missing from an older script, the app then reads the job
-  as unanswered
-- `kind`: `start` for a job created by `start` (§6.6), `send`
-  otherwise; missing from an older script or unknown, the app reads a
-  send
-- `start` resolves the `-main` like `enqueue`; its job has no prompt
-  and turns `sent` once Claude is started, or right away when the
-  `-main` already exists
-- `{{job_id}}` in the prompt of `enqueue` or `relay` becomes the job
-  id
-- `sent` jobs disappear after an hour, `failed` ones after a day,
-  those with an answer seven days after it
-- `attach` images live under `~/.local/state/heraldr/attachments/` and
-  disappear after a week, independently of jobs: a send can wait in
-  the queue, and the Claude receiving the request can hand it over
-  through /start to another session that will read them later
+- `attach` images live under `~/.local/state/heraldr/attachments/`
+  and disappear after a week (purged at each `install` and `attach`), independently
+  of jobs: a send can wait in the queue, and the Claude receiving the
+  request can hand it over through /start to another session that
+  will read them later
 - `register-push` refuses a token outside `[0-9a-f]{64,200}`, a team
   outside `[A-Z0-9]{10}`
 - the lexicon is backed up in `~/.config/heraldr/lexique.json`,

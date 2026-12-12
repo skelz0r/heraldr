@@ -5,7 +5,8 @@
 ```text
 iPhone ──SSH (LAN or Tailscale)──> Mac sshd
                                     ├─ direct-streamlocal → herdr.sock (JSON API)
-                                    └─ exec → detached dispatch script (queue)
+                                    ├─ exec → herdr-dispatch (shared queue, detached runner)
+                                    └─ exec → heraldr.sh (relay, attach, push, lexicon, journal)
 ```
 
 No daemon and no extra port on the Mac. Same approach as Heeler
@@ -93,110 +94,73 @@ authorization request and opening a link. It is the seam for the
 
 ## Dispatch
 
-The app embeds a versioned shell script (`mac/dispatch.sh`). Each send
-runs two SSH execs:
+The send queue is `herdr-dispatch`, maintained in dotfiles
+(`bin/herdr-dispatch`, contract in `docs/herdr-dispatch.md` there) and
+used by every sender of the Mac: ags jobs, ci-dispatch, herdr-mains
+and the app. One queue and one lock per agent, one state folder
+(`~/.local/state/herdr-dispatch`): a send from the iPhone and a job of
+the Mac never reach the same `-main` at the same time. Its internals
+(resolving the `-main`, starting it with `dclaude` in the first tab,
+Ctrl+C, `/clear`, the name given back after `/clear`, the wait for
+herdr to see Claude working, ordering, purges) are documented and
+tested there (bats); the app only relies on the protocol of §8.2 of
+the spec.
 
-1. `install`: the script is written on stdin to
-   `~/.local/state/heraldr/dispatch.sh` (always the version of the
-   installed app)
-2. `enqueue <workspace_id> <label_base64>`: the script resolves the
-   workspace's `-main` (below), the wrapped prompt arrives raw on stdin
-   and becomes a job
-   `~/.local/state/heraldr/jobs/<timestamp>-<sequence>-<random>/`, then
-   the script starts its detached runner, SIGHUP ignored:
-   `(trap '' HUP; exec /bin/sh dispatch.sh run <agent>) </dev/null >/dev/null 2>&1 &`
+```text
+app ──exec command -v herdr-dispatch; version──> Mac (once per connection)
+    ├─ same protocol, version >= copy: /bin/bash <Mac path> …
+    └─ otherwise: heraldr.sh install-dispatch < copy, /bin/bash ~/.local/state/heraldr/herdr-dispatch …
+app ──exec heraldr.sh configure-relay <path> < standard instructions with {{request}}
+```
 
-A workspace's `-main` is the agent of that workspace whose name ends
-with `-main` (`herdr agent list`, filtered on `workspace_id`): a
-renamed workspace keeps its own, even when its name no longer matches
-the label. With several `-main`, the one named `<slug>-main` wins;
-without it, `enqueue` and `relay` refuse (exit code 2) rather than
-pick one. With no `-main`, the job targets `<slug>-main`, which the
-runner creates. The app applies the same rule to `agent.list` for the
-target state, but no longer passes a name: the Mac decides, at send
-time.
+The app embeds a copy (`mac/herdr-dispatch`), synced from dotfiles by
+`bin/vendor-dispatch <commit>`, which records the version output, the
+commit and the sha256 in `mac/herdr-dispatch.version`; `bin/lint`
+checks offline that the copy is the declared one. The app parses that
+manifest for the version of its copy. `QueueResolver` (one per paired
+Mac, renewed at each `attach`) runs the choice on the first command
+that needs the queue and keeps it until the app reconnects to another
+Mac or relaunches; commands asking at the same time share the choice
+in flight; a failed choice is not kept, and a queue command answered
+with code 127 (script gone) drops it. The Mac's path must be absolute
+(`command -v` gives a bare name for a shell function), and the
+variable holding it is not `path`, which zsh, the login shell of the
+SSH exec, ties to `PATH`. Each `enqueue` follows a `heraldr.sh install`,
+replayable: a connection gone stale while composing is redialed there,
+never on the `enqueue`, which may have queued the request. The SSH exec runs the
+user's login shell non interactively, so `command -v` sees the PATH of
+`~/.zshenv` (`~/dotfiles/bin` there).
 
-A job is a folder of text files: `workspace_id`, `agent`, `label`,
-`clear`, `prompt`, `state` (`queued`, `sending`, `sent`, `failed`) and
-`error`. `dispatch.sh status` lists them as tab-separated lines for the
-app.
+`Dispatcher` sends with the chosen script: `enqueue --workspace <id>
+--label <label>` (the app always gives the label, no round trip to
+herdr), `--pane <pane_id> [--keep-context]` for a tab, `--start` for
+"Start Claude", `status` at each refresh, `read-answer`. The answer
+command quoted in the instructions (`PromptEnvelope`) is the same
+script, so Claude answers through the queue that holds its job.
 
-The detached runner survives the phone going to sleep (spike 7). It
-sets its PATH (`/opt/homebrew/bin` is missing in an SSH exec), takes
-the agent lock (atomic `mkdir`, pid inside to take over a dead lock)
-and processes the agent's jobs in name order: the timestamp to the
-second, then a 12-digit counter kept under a `sequence` lock (a
-`mkdir` never stolen while it is less than a minute old, even with no
-pid written), which breaks ties between two sends in the same second
-(the pid it replaces compared as text, `10000` before `9999`, and
-wrapped to zero after 99999):
+`DispatchJob.parse` keeps only the jobs to a `-main` or to a pane
+(`:` in `agent`): a `--new-tab` job of the Mac targets a Claude named
+after its tab, which the app does not show.
 
-1. resolves tab 1 of the workspace (`herdr tab list --workspace`,
-   number 1)
-2. looks up agent `<agent>` (`herdr agent get`)
-3. if missing: `herdr pane split` of the first pane of tab 1, with
-   that pane's cwd, then
-   `herdr agent start <agent> --kind claude --pane <pane> --
-   --dangerously-skip-permissions --remote-control "<label>—main"`
-   (equivalent to `dclaude`, keeping herdr's readiness detection).
-   `agent_pane_busy` means the new pane's shell is not at its prompt
-   yet (slow rc): retried every 0.5 s within the 60 s start timeout.
-   Any other failure, or the timeout, closes the split pane
-   (`herdr pane close`) so tab 1 keeps no orphan
-4. `herdr agent wait <agent> --until idle --until done`, no timeout:
-   this is the queue, which waits as long as the agent is working or
-   blocked
-5. `herdr agent prompt <agent> "/clear"` without `--wait` (spike 1:
-   `--wait` fails with `agent_prompt_stalled`), then waits for
-   `agent_session.value` to change
-6. `herdr agent prompt <agent> "<wrapped prompt>" --wait --until
-   working --until blocked`: returns as soon as herdr sees Claude
-   working, without waiting for the end. Without this wait, herdr
-   still shows the agent `idle` while it detects the new turn, and the
-   next job passed its `agent wait` and sent its `/clear` while Claude
-   was starting the previous one. An `agent_prompt_stalled` (nothing
-   seen in 5 s, as with `/clear`) counts as sent, the text is gone,
-   but the runner still waits up to 30 s (`agent wait --until working
-   --until blocked`) for herdr to see Claude working: a slow start is
-   not wiped by the next `/clear`. A turn short enough to finish
-   before being seen costs those 30 s to the next job
-7. `state` becomes `sent`, or `failed` with the error; `sent` jobs are
-   deleted after an hour, `failed` ones after a day
+`heraldr.sh` (`mac/heraldr.sh`, POSIX sh) holds what is the app's own:
+it is written on stdin to `~/.local/state/heraldr/heraldr.sh` before
+the commands that need it (always the version of the installed app).
 
-A second send to a busy agent does not start a second runner: the lock
-is taken, its job waits for the running runner to process it. Sends
-therefore go out in order, each preceded by its `/clear`.
-
-`enqueue-pane <workspace_id> <pane_id> <clear|keep>` targets the
-Claude of a worktree tab, which the app designates by its `pane_id`
-(first Claude of the tab in `agent.list`): the prompt arrives on stdin
-as the app prepared it (dictation warning, no instructions) and goes
-out unchanged. The job keeps the `pane_id` in `agent`, and `clear` in
-a file of the same name (missing from jobs of an older script:
-`/clear` is sent). Queue, `idle`/`done` wait and ordering are those of
-a named agent, since `herdr agent get|wait|prompt` accept a `pane_id`
-as target; the lock replaces `:` with `@`, which never appears in
-agent names. The runner never creates an agent for a pane: it fails if
-the pane no longer hosts a Claude (`agent` other than `claude`), if it
-is in another workspace or if its Claude has a herdr name (a `-main`
-has its own queue, keyed by name: two locks for the same Claude would
-let two sends through at once). It repeats these checks after
-`agent wait`, right before sending, since the pane may change occupant
-during the wait, then sends `/clear` only for `clear`.
-
-`relay <workspace_id>` lets the Home agent forward a request to the
-project it targets: the raw request arrives on stdin, the script reads
-the label with `herdr workspace get`, resolves the `-main` like
-`enqueue`, wraps the request in the standard instructions and creates
-a job like `enqueue`. It refuses Home (workspace number 1) as target.
-The slug, the `-main` rule and the standard instructions therefore
-exist twice, in `AgentName.swift` / `PromptEnvelope.swift` and in
-`dispatch.sh`, to be kept aligned. On the shell side, the slug goes
-through `perl` (canonical decomposition with `Unicode::Normalize`,
-shipped with macOS) then byte-wise `tr`, which strips everything
-non-ASCII: same result as Swift's filter on Unicode scalars,
-multi-code-point emojis included. The script is always installed on
-the Mac at relay time, since the send to Home just installed it.
+`relay <workspace_id>` lets the Home `-main` forward a request to the
+project it targets. It cannot go straight to `herdr-dispatch enqueue`:
+the standard instructions it needs hold `{{job_id}}`, which
+`herdr-dispatch` would replace with the id of the Home job if they
+travelled inside the Home prompt. So the app writes them once per
+choice with `configure-relay`, `{{request}}` in place of the text, and
+`relay` reads the label with `herdr workspace get`, refuses Home
+(workspace number 1), replaces `{{request}}` (`perl`, the text taken
+from the environment, never interpreted) and pipes the result to
+`herdr-dispatch enqueue --workspace <id> --label <label>`. The
+standard instructions thus exist only in `PromptEnvelope.swift`; the
+slug and the `-main` rule exist in `AgentName.swift` and in
+`herdr-dispatch`, checked by the shared vectors
+`mac/test/agent-names.tsv` (app tests and `heraldr_test.sh`, which
+relays each label through the copy).
 
 `attach <jpg|png>` receives a screenshot attached to a request: the
 image arrives raw on stdin, is written to
@@ -205,15 +169,14 @@ renamed `.tmp`) and the script answers with its absolute path. The app
 runs one `attach` per image before the `enqueue`, then cites the paths
 in the request: Claude Code reads an image by its path with Read,
 there is neither SFTP nor attachment on the herdr side. Images are not
-tied to the job: `prune_jobs` (called by `run` and `status`) deletes
-those older than a week, enough for a send left in the queue or a
-session started later by /start.
+tied to the job: each `attach` deletes those older than a week, enough
+for a send left in the queue or a session started later by /start.
 
 ## Dictation lexicon backup
 
 ```text
-iPhone (dictation-lexicon.json) ──exec dispatch.sh lexicon-put──> ~/.config/heraldr/lexique.json
-                                <──exec dispatch.sh lexicon-get── (after pairing, empty lexicon)
+iPhone (dictation-lexicon.json) ──exec heraldr.sh lexicon-put──> ~/.config/heraldr/lexique.json
+                                <──exec heraldr.sh lexicon-get── (after pairing, empty lexicon)
 ```
 
 `LexiconKeeper` (`Voice` module) holds the lexicon for the whole app:
@@ -237,7 +200,7 @@ SSH.
 
 ```text
 ComposeView.send ──record──> dictation-journal.jsonl (pending, iPhone)
-                                 │ exec dispatch.sh journal-append
+                                 │ exec heraldr.sh journal-append
                                  v
                   ~/.config/heraldr/journal-dictees.jsonl (Mac, append only)
 ```
@@ -255,7 +218,7 @@ send, `AppModel.recordDictation` turns them into a
 only removes those sent, a line added during the upload staying for
 the next one; it runs again on every successful refresh.
 `DictationJournalMirror` (one closure) is the test seam. A cut after
-the write on the Mac resends the entry: `dispatch.sh` ignores it
+the write on the Mac resends the entry: `heraldr.sh` ignores it
 thanks to its `id`.
 
 Reading the numbers: the journal is meant to be analyzed by a Claude
@@ -285,7 +248,7 @@ herdr ──pane.agent_status_changed──> heraldr plugin (node notify-hook.mj
 
 Registration: on the first successful refresh of each launch, the app
 (authorization granted) runs an SSH exec
-`dispatch.sh register-push <token> <sandbox|production> <topic>
+`heraldr.sh register-push <token> <sandbox|production> <topic>
 <team_id>`, with `mac/notify-hook.mjs` on stdin. The script:
 
 1. writes the hook and a `herdr-plugin.toml` manifest to
@@ -294,6 +257,9 @@ Registration: on the first successful refresh of each launch, the app
    `herdr plugin list`
 3. remembers the device in `~/.local/state/heraldr/push-device.json`
    (a single iPhone)
+4. writes the `answered` hook of `herdr-dispatch`
+   (`~/.local/state/herdr-dispatch/hooks/answered`), a two-line
+   script that runs `node plugin/notify-hook.mjs answer <job_id>`
 
 The hook, a short process per state change started by herdr:
 
@@ -337,7 +303,7 @@ card if opening fails or the URL is missing.
 ```text
 hook ── options, question_id, pane_id, mutable-content ──> APNs
 iPhone: service extension → category with one action per option
-action ──SSH──> dispatch.sh reply <pane> <question_id> <n>
+action ──SSH──> heraldr.sh reply <pane> <question_id> <n>
                 └─ node plugin/notify-hook.mjs reply → herdr pane send-text
 ```
 
@@ -368,20 +334,22 @@ action ──SSH──> dispatch.sh reply <pane> <question_id> <n>
 ### Answers
 
 ```text
-Claude -main ──dispatch.sh answer <job_id>──> jobs/<job_id>/answer
-                └─ node plugin/notify-hook.mjs answer <job_id> → APNs → iPhone
-iPhone ──SSH read-answer <job_id>──> full answer (tap or refresh)
+Claude -main ──herdr-dispatch answer <job_id>──> jobs/<job_id>/answer
+                └─ hooks/answered <job_id> → node plugin/notify-hook.mjs answer → APNs → iPhone
+iPhone ──SSH herdr-dispatch read-answer <job_id>──> full answer (tap or refresh)
 ```
 
-`create_job` replaces `{{job_id}}` in the prompt with the job id: the
-instructions thus give Claude the exact command to answer. The hook,
-started in `answer` mode, reads `agent`, `workspace_id`, `label` and
-the first line of `answer` in the job folder, and posts with
-`apns-collapse-id` = job id; same dead-token handling. `status` adds
-the `answered` column: the app fetches through `read-answer` any
-answer to a send it follows and does not have yet, whether the
-notification was missed or not. An answered `sent` job escapes the
-one-hour purge and goes seven days after its answer.
+`herdr-dispatch` replaces `{{job_id}}` in the prompt with the job id:
+the instructions thus give Claude the exact command to answer. Once
+the answer is written, it runs its `answered` hook with the job folder
+in `HERDR_DISPATCH_JOB_DIR`; the Heraldr hook reads `agent`,
+`workspace_id`, `label` and the first line of `answer` there, and
+posts with `apns-collapse-id` = job id; same dead-token handling. A
+failed hook keeps the answer. `status` has the `answered` column: the
+app fetches through `read-answer` any answer to a send it follows and
+does not have yet, whether the notification was missed or not. An
+answered `sent` job escapes the one-hour purge and goes seven days
+after its answer.
 
 ## Fake Mac
 
@@ -392,14 +360,18 @@ conforming to `MacTransport`, plays a scenario described as data
 states, `queued`/`sent`/`failed` jobs, answers, starting history and
 lexicon, failures per command (`enqueue`, `attach`, `tab.list`…) or
 unreachable Mac. It interprets the commands `Dispatcher` sends to
-`dispatch.sh` (`status`, `enqueue`, `enqueue-pane`, `attach`,
-`read-answer`, `lexicon-get|put`) and answers herdr requests in the
-real shape, extra fields included. Its `enqueue` resolves the
+`herdr-dispatch` (`version` through `command -v`, `enqueue` and its
+`--pane`, `--keep-context`, `--start`, `status`, `read-answer`) and to
+`heraldr.sh` (`install-dispatch`, `configure-relay`, `attach`,
+`reply`, `lexicon-get|put`), and answers herdr requests in the real
+shape, extra fields included. Without `macDispatchVersion` in the
+scenario, the Mac has no `herdr-dispatch` and the app installs its
+copy. Its `enqueue` resolves the
 workspace's `-main` with the same rule as the script, and like it
 refuses several `-main` none of which is `<slug>-main`. A send goes
 `sent` to a ready agent (which then becomes `working`), `queued` to a
 busy or already queued agent, `failed` to an agent of another
-workspace or a pane with no Claude, like `dispatch.sh`.
+workspace or a pane with no Claude, like `herdr-dispatch`.
 
 The app turns it on at launch with `-HeraldrFakeMac <preset>` (`demo`,
 `unpaired`, `unreachable`, `empty`) or with the `HERALDR_FAKE_MAC`

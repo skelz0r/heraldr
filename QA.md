@@ -1,6 +1,6 @@
 # QA on the iPhone
 
-What stays manual: what neither the tests (unit, `dispatch.sh`, hook,
+What stays manual: what neither the tests (unit, `heraldr.sh`, hook,
 UI tests on the fake Mac) nor `bin/qa` can see, because it needs the
 real iPhone and the real Mac: real SSH (LAN, Tailscale), real herdr
 and real Claude, dictation and Apple Intelligence, camera, APNs push,
@@ -12,10 +12,10 @@ the diff touches (paths in parentheses), and never a box the tests
 already cover. A defect found is first reproduced in a test (fake Mac,
 `fake-herdr`) when possible, then fixed.
 
-## End-to-end send (Dispatch/, mac/dispatch.sh, Mac/)
+## End-to-end send (Dispatch/, mac/heraldr.sh, mac/herdr-dispatch, Mac/)
 
 - [ ] Write a request to a project without a `-main`: the agent is
-  born in tab 1, its session is named `<label>—main` in Claude mobile,
+  born in the first tab, its session is named `<label>—main` in Claude mobile,
   it receives `/clear` then the instructions.
 - [ ] Send Home a request aimed at an open project: Home relays it,
   and the project's `-main` runs `/start`.

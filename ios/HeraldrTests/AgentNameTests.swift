@@ -10,7 +10,7 @@ struct AgentNameTests {
         #expect(AgentName.forWorkspace(label: "~") == "home-main")
     }
 
-    @Test("the app and dispatch.sh relay give the same agent name, valid for herdr", arguments: try AgentNameVectors.shared())
+    @Test("the app and herdr-dispatch give the same agent name, valid for herdr", arguments: try AgentNameVectors.shared())
     func sharedWithDispatchScript(vector: AgentNameVectors.Vector) {
         let name = AgentName.forWorkspace(label: vector.label)
 

@@ -10,7 +10,6 @@ const home = process.env.HERALDR_HOME ?? homedir();
 const herdr = process.env.HERDR_BIN_PATH ?? "herdr";
 const stateDir = process.env.HERALDR_STATE_DIR ?? join(home, ".local/state/heraldr");
 const configDir = process.env.HERALDR_CONFIG_DIR ?? join(home, ".config/heraldr");
-const claudeDir = join(home, ".claude");
 const debounceMs = Number(process.env.HERALDR_NOTIFY_DEBOUNCE_MS ?? 3000);
 const replySettleMs = Number(process.env.HERALDR_REPLY_SETTLE_MS ?? 800);
 const maximumActions = 4;
@@ -61,18 +60,29 @@ function forgetNotified(paneId) {
   rmSync(markerPath(paneId), { force: true });
 }
 
-function remoteControlUrl(sessionId) {
-  const sessionsDir = join(claudeDir, "sessions");
-  let names;
+function claudeSessionDirs() {
   try {
-    names = readdirSync(sessionsDir);
+    return readdirSync(home)
+      .filter((entry) => entry === ".claude" || entry.startsWith(".claude-"))
+      .map((entry) => join(home, entry, "sessions"));
   } catch {
-    return null;
+    return [];
   }
-  for (const name of names.filter((entry) => entry.endsWith(".json"))) {
-    const session = readJson(join(sessionsDir, name));
-    if (session?.sessionId === sessionId && typeof session.bridgeSessionId === "string") {
-      return `https://claude.ai/code/${session.bridgeSessionId}`;
+}
+
+function remoteControlUrl(sessionId) {
+  for (const sessionsDir of claudeSessionDirs()) {
+    let names;
+    try {
+      names = readdirSync(sessionsDir);
+    } catch {
+      continue;
+    }
+    for (const name of names.filter((entry) => entry.endsWith(".json"))) {
+      const session = readJson(join(sessionsDir, name));
+      if (session?.sessionId === sessionId && typeof session.bridgeSessionId === "string") {
+        return `https://claude.ai/code/${session.bridgeSessionId}`;
+      }
     }
   }
   return null;
@@ -357,9 +367,11 @@ async function deliver(device, key, headers, body) {
   throw new Error(`APNs ${response.status} ${response.answer}`);
 }
 
-function readJobFile(jobId, name) {
+function readJobFile(name) {
+  const jobDir = process.env.HERDR_DISPATCH_JOB_DIR;
+  if (!jobDir) return null;
   try {
-    return readFileSync(join(stateDir, "jobs", jobId, name), "utf8");
+    return readFileSync(join(jobDir, name), "utf8");
   } catch {
     return null;
   }
@@ -367,18 +379,18 @@ function readJobFile(jobId, name) {
 
 async function pushAnswer(jobId) {
   if (!/^[0-9]{14}-[0-9]+-[0-9a-f]{8}$/.test(jobId ?? "")) throw new Error(`invalid job: ${jobId}`);
-  const answer = readJobFile(jobId, "answer");
+  const answer = readJobFile("answer");
   if (answer === null) throw new Error(`no answer for ${jobId}`);
   const device = readJson(join(stateDir, "push-device.json"));
   const key = apnsKey();
   if (!device || !key) throw new Error("no iPhone or no APNs key");
 
-  const agent = readJobFile(jobId, "agent");
-  const workspaceId = readJobFile(jobId, "workspace_id");
+  const agent = readJobFile("agent");
+  const workspaceId = readJobFile("workspace_id");
   const summary = answer.split("\n")[0].trim();
   const body = {
     aps: {
-      alert: { title: readJobFile(jobId, "label") ?? workspaceId, subtitle: "Answer", body: shorten(summary) },
+      alert: { title: readJobFile("label") ?? workspaceId, subtitle: "Answer", body: shorten(summary) },
       sound: "default",
       "thread-id": agent,
     },
