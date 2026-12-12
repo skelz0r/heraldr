@@ -7,7 +7,10 @@ directly on the iPhone.
 
 - iOS: Swift 6 (strict concurrency), SwiftUI, iOS 26, XcodeGen project
 - SSH: HeelerSSH package, pinned `Vendor/Heeler` submodule
-- Mac: `mac/dispatch.sh` (send queue) and `mac/notify-hook.mjs` (herdr
+- Mac: `herdr-dispatch` (send queue shared with the Mac jobs,
+  maintained in dotfiles, copy vendored in `mac/herdr-dispatch` by
+  `bin/vendor-dispatch`), `mac/heraldr.sh` (the app's own commands:
+  relay, attach, push, lexicon, journal) and `mac/notify-hook.mjs` (herdr
   plugin that pushes questions to APNs), embedded in the app and
   reinstalled by it on every use
 
@@ -21,7 +24,8 @@ bin/run-ios [preset]         # worktree's simulator, on the fake Mac preset give
 bin/ios-simulator            # udid of the worktree's simulator, created on first use
 bin/run-ios-device [uuid]    # iPhone, signed with an App Store Connect key, OTA install off the LAN
 bin/run-ios-tests [suite]    # app unit tests, then bin/run-mac-tests; fails on 0 tests or below the floor
-bin/run-mac-tests            # dispatch.sh (fake herdr) and hook (fake APNs), no Xcode
+bin/run-mac-tests            # heraldr.sh with the copy (fake herdr) and hook (fake APNs), no Xcode
+bin/vendor-dispatch [commit] # copy ~/dotfiles/bin/herdr-dispatch at a commit; --check: copy matches its manifest
 bin/lint                     # shellcheck, swift-format, SwiftLint, Biome, guards (2 s)
 bin/qa [--all|<class>...]    # UI tests touched by the diff on the fake Mac, light and dark screenshots
 bin/local-ci                 # lint, tests, then bin/qa on the diff (iOS skipped if the diff is docs only)
@@ -51,7 +55,7 @@ process with `pkill -f` by that absolute path.
 ios/Heraldr/
 ├── App/        # HeraldrApp, AppModel (@Observable, screen state), AppEnvironment (injection)
 ├── Debug/      # FakeMac and its scenarios (#if DEBUG): AppModel tests, UI tests, QA
-├── Dispatch/   # AgentName (slug), PromptEnvelope (instructions), Dispatcher (runs dispatch.sh), SendHistory
+├── Dispatch/   # AgentName (slug), PromptEnvelope (instructions), Dispatcher and QueueScript (run herdr-dispatch, Mac's or copy, and heraldr.sh), SendHistory
 ├── Herdr/      # HerdrClient: JSON API over herdr.sock, Workspace, Agent
 ├── Mac/        # MacTransport (protocol), MacLink (SSH actor, reconnection), PairedMac
 ├── Pairing/    # PairingCode (HERDR-PAIR:1), PairingCeremony, DeviceKey (Keychain)
@@ -61,8 +65,8 @@ ios/Heraldr/
 ios/HeraldrNotificationService/ # notification service extension: one action per option of a question
 ios/HeraldrTests/   # Swift Testing
 ios/HeraldrUITests/ # XCUITest on the fake Mac, one class per flow
-mac/                # dispatch.sh, notify-hook.mjs
-mac/test/           # dispatch_test.sh + fake-herdr, notify_hook_test.mjs, agent-names.tsv
+mac/                # heraldr.sh, herdr-dispatch (vendored, never edited) + .version, notify-hook.mjs
+mac/test/           # heraldr_test.sh + fake-herdr, notify_hook_test.mjs, agent-names.tsv
 ```
 
 ## Code
@@ -77,9 +81,13 @@ mac/test/           # dispatch_test.sh + fake-herdr, notify_hook_test.mjs, agent
   Glass (`glassEffect`, `.glass` styles): few elements, no tinted
   capsule, icon or color that carries no information; check the
   rendering in light and dark (`docs/design.md`)
-- The agent slug and the standard instructions exist in Swift and in
-  `dispatch.sh` (Home relay): every change is made on both sides, the
-  contract tests check it
+- The agent slug exists in Swift and in `herdr-dispatch`: a change is
+  made in dotfiles first, then vendored, the shared vectors check it.
+  The standard instructions exist only in `PromptEnvelope` (the relay
+  gets them through `configure-relay`)
+- `mac/herdr-dispatch` is never edited here: change it in dotfiles,
+  then `bin/vendor-dispatch <commit>`; `bin/lint` refuses a copy that
+  differs from its manifest
 
 ## Tests
 
@@ -87,12 +95,11 @@ When to write a test: global policy (`~/.claude/CLAUDE.md`, Testing
 section), no exception. Areas of this project where a bug is costly or
 goes unnoticed, so to cover:
 
-- app ↔ `dispatch.sh` contract: commands, arguments, tab-separated
-  `status` output, duplicated agent name and instructions
-  (`docs/spec.md` §8.2)
-- send queue on the Mac: never send while the agent is working or
-  blocked, order kept, `/clear` before each request, never an agent
-  with the same name in another workspace
+- app ↔ `herdr-dispatch` and `heraldr.sh` contract: commands,
+  arguments, tab-separated `status` output, choice between the Mac's
+  script and the copy, duplicated agent name (`docs/spec.md` §8.2)
+- send queue on the Mac: held and tested (bats) by `herdr-dispatch` in
+  dotfiles; here only what Heraldr adds on top
 - Home routing: relay instructions, refusal to relay to Home
 - pairing: expired code or code without bootstrap, enrollment
   response, pinned host key
@@ -100,7 +107,7 @@ goes unnoticed, so to cover:
 - notifications: hook (debounce, one notification per question, `-main`
   only, dead token), payload read by the app, token format
 - shared vectors: `pairing-code-v1.json` (Heeler plugin) and
-  `mac/test/agent-names.tsv` (app and `dispatch.sh`)
+  `mac/test/agent-names.tsv` (app and `herdr-dispatch`)
 
 Boundaries to mock, and nothing else:
 
@@ -118,8 +125,9 @@ Boundaries to mock, and nothing else:
 
 Where to put a test:
 
-- Mac behavior: `mac/test/dispatch_test.sh` (end to end of the script
-  with `fake-herdr`) or `mac/test/notify_hook_test.mjs`
+- Mac behavior: `mac/test/heraldr_test.sh` (end to end of `heraldr.sh`
+  and the vendored copy with `fake-herdr`, sandboxed `HOME`) or
+  `mac/test/notify_hook_test.mjs`
 - local CI scripts: `test/ci_slot_run_test.sh` (`bin/ci-slot-run`,
   fake `xcrun`), run by `bin/local-ci`
 - app: `ios/HeraldrTests/`, Swift Testing, `@Suite` and `@Test`
@@ -132,9 +140,10 @@ Where to put a test:
 `resend`, `open`, `targetState`…) against `FakeMac`
 (`ios/HeraldrTests/AppModelTests.swift`): notice, announced failure,
 target, refresh. `FakeMac` is a double of the boundary, to evolve like
-`dispatch.sh` and herdr when they change: it must never accept what
-the real one refuses. The queue guarantees (workspace, order, waiting)
-stay held and tested by `dispatch.sh`.
+`herdr-dispatch`, `heraldr.sh` and herdr when they change: it must
+never accept what the real one refuses. The queue guarantees
+(workspace, order, waiting) stay held and tested by `herdr-dispatch`
+in dotfiles.
 
 UI tests (`ios/HeraldrUITests/`, XCUITest): the app runs on the fake
 Mac (`launch("<preset>")` or a JSON scenario in `HERALDR_FAKE_MAC`;
@@ -167,9 +176,9 @@ screen, and its contract with the Mac. It is normative: a gap between
 the spec and the code is resolved in favor of the spec.
 
 Any behavior change of the app (`ios/Heraldr`) or of the Mac scripts
-(`mac/dispatch.sh`, `mac/notify-hook.mjs`) MUST update the spec in the
+(`mac/heraldr.sh`, `mac/herdr-dispatch`, `mac/notify-hook.mjs`) MUST update the spec in the
 same commit or the same PR: screen, state, rule, displayed text,
-`dispatch.sh` command or output, payload, tolerance to an unknown
+script command or output, payload, tolerance to an unknown
 field. No gap between the spec and the code: a bug found is fixed in
 the branch, with its test; if it really cannot be fixed right away,
 the spec describes the actual behavior. `bin/lint` fails if a "Known
