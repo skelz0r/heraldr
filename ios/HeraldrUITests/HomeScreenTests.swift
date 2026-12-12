@@ -26,6 +26,7 @@ final class HomeScreenTests: XCTestCase {
             capture("target-\(tile)", in: app)
         }
 
+        UIPasteboard.general.items = []
         element("home.paste", in: app).tap()
         let notice = notice(containing: "Clipboard empty", in: app)
         waitFor(notice)
