@@ -20,7 +20,7 @@ struct TargetCardTests {
         Case(workspace: "wS", tab: nil, state: "Sending…", next: "A new send will go out right after."),
         Case(workspace: "wM", tab: nil, state: "Ready", next: "A send clears its context, then hands over the request."),
         Case(workspace: "wL", tab: nil, state: "Unknown state", next: "A new send will wait until it is ready."),
-        Case(workspace: "wB", tab: nil, state: "No agent yet", next: "A send will start Claude in tab 1, named blog-main."),
+        Case(workspace: "wB", tab: nil, state: "No agent yet", next: "A send will start Claude in the first tab, named blog-main."),
         Case(
             workspace: "wK", tab: nil, state: "Several -main Claudes",
             next: "A send will fail: keep only one of w---morris-main, morris_api-main, or name it morris-main."),

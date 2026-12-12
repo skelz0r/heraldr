@@ -10,6 +10,8 @@
         private(set) var prompts: [String] = []
         private(set) var lexiconBackup: Data?
         private(set) var replies: [String] = []
+        private(set) var queueScripts: [String] = []
+        private(set) var relay: (dispatcher: String, template: String)?
         private var sequence = 100
         private var holds: Set<String> = []
         private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
@@ -23,6 +25,12 @@
         func goStale(failingAt step: String) {
             staleAt = step
         }
+
+        func goStale() {
+            staleAt = Self.nextCommand
+        }
+
+        private static let nextCommand = "*"
 
         func update(_ change: @Sendable (inout FakeMacScenario) -> Void) {
             change(&scenario)
@@ -48,49 +56,34 @@
         }
 
         func run(_ command: String, input: Data, timeout: Duration, replayable: Bool) async throws -> CommandResult {
-            let arguments = Self.dispatchArguments(of: command)
-            let subcommand = arguments.first ?? "install"
-            try await pass(subcommand)
-            commands.append(([subcommand] + arguments.dropFirst()).joined(separator: " "))
-            let result = respond(to: subcommand, arguments: arguments, input: input)
-            try await pass("\(subcommand):done")
+            let arguments = Self.scriptArguments(of: command)
+            let step = Self.step(of: arguments)
+            if command.contains("herdr-dispatch' ") { queueScripts.append("mac") }
+            if command.contains("heraldr/herdr-dispatch\" ") { queueScripts.append("copy") }
+            try await pass(step)
+            commands.append(arguments.isEmpty ? step : arguments.joined(separator: " "))
+            let result = respond(to: step, arguments: arguments, input: input)
+            try await pass("\(step):done")
             return result
         }
 
-        private func respond(to subcommand: String, arguments: [String], input: Data) -> CommandResult {
-            if let failure = scenario.failures?[subcommand] {
+        private func respond(to step: String, arguments: [String], input: Data) -> CommandResult {
+            if let failure = scenario.failures?[step] {
                 return Self.failure(failure)
             }
-            switch subcommand {
+            switch step {
+            case "version":
+                guard let version = scenario.macDispatchVersion else { return CommandResult(exitStatus: 1, stdout: Data(), stderr: Data()) }
+                return .success("/Users/me/dotfiles/bin/herdr-dispatch\n\(version)\n")
             case "status":
                 return .success(statusOutput())
-            case "enqueue" where arguments.count == 3:
-                guard let label = Data(base64Encoded: arguments[2]).map({ String(decoding: $0, as: UTF8.self) }), !label.isEmpty
-                else { return Self.failure("2:invalid label") }
-                let mains = mainAgents(of: arguments[1])
-                let named = AgentName.forWorkspace(label: label)
-                guard mains.count <= 1 || mains.contains(named) else {
-                    return Self.failure("2:several -main agents in \(arguments[1]): \(mains.joined(separator: " "))")
-                }
-                let agent = mains.count == 1 ? mains[0] : named
-                guard !input.isEmpty else { return Self.failure("2:empty prompt") }
-                return .success(enqueue(workspaceId: arguments[1], agent: agent, prompt: input))
-            case "enqueue-pane" where arguments.count == 4:
-                guard arguments[2].wholeMatch(of: #/[A-Za-z0-9]+:[A-Za-z0-9]+/#) != nil else {
-                    return Self.failure("2:invalid pane: \(arguments[2])")
-                }
-                guard ["clear", "keep"].contains(arguments[3]), !input.isEmpty else { return Self.failure("2:usage") }
-                return .success(enqueue(workspaceId: arguments[1], agent: arguments[2], prompt: input))
-            case "start" where arguments.count == 3:
-                guard let label = Data(base64Encoded: arguments[2]).map({ String(decoding: $0, as: UTF8.self) }), !label.isEmpty
-                else { return Self.failure("2:invalid label") }
-                let mains = mainAgents(of: arguments[1])
-                let named = AgentName.forWorkspace(label: label)
-                guard mains.count <= 1 || mains.contains(named) else {
-                    return Self.failure("2:several -main agents in \(arguments[1]): \(mains.joined(separator: " "))")
-                }
-                return .success(start(workspaceId: arguments[1], agent: mains.count == 1 ? mains[0] : named))
-            case "enqueue", "enqueue-pane", "start":
+            case "enqueue", "start":
+                guard let options = Self.options(arguments.dropFirst()) else { return Self.failure("2:unknown enqueue argument") }
+                return enqueue(options, prompt: input)
+            case "configure-relay" where arguments.count == 2 && !input.isEmpty:
+                relay = (arguments[1], String(decoding: input, as: UTF8.self))
+                return .success("")
+            case "configure-relay":
                 return Self.failure("2:usage")
             case "attach":
                 guard ["jpg", "png"].contains(arguments.dropFirst().first ?? "") else { return Self.failure("2:invalid extension") }
@@ -102,8 +95,8 @@
                     return CommandResult(exitStatus: 2, stdout: Data(), stderr: Data("no answer for \(arguments[1])".utf8))
                 }
                 return .success(answer)
-            case "register-push" where input.isEmpty:
-                return Self.failure("2:empty hook")
+            case "install-dispatch" where input.isEmpty, "register-push" where input.isEmpty:
+                return Self.failure("2:empty file")
             case "reply" where arguments.count == 4:
                 return reply(pane: arguments[1], questionId: arguments[2], option: arguments[3], hook: input)
             case "reply":
@@ -116,6 +109,29 @@
             default:
                 return .success("")
             }
+        }
+
+        private func enqueue(_ options: [String: String], prompt: Data) -> CommandResult {
+            guard let workspaceId = options["--workspace"], !workspaceId.isEmpty else { return Self.failure("2:usage") }
+            if let pane = options["--pane"] {
+                guard options["--label"] == nil, options["--start"] == nil else { return Self.failure("2:usage") }
+                guard pane.wholeMatch(of: #/[A-Za-z0-9]+:[A-Za-z0-9]+/#) != nil else { return Self.failure("2:invalid pane: \(pane)") }
+                guard !prompt.isEmpty else { return Self.failure("2:empty prompt") }
+                return .success(enqueue(workspaceId: workspaceId, agent: pane, prompt: prompt))
+            }
+            guard let label = options["--label"], !label.isEmpty else { return Self.failure("2:invalid label") }
+            let mains = mainAgents(of: workspaceId)
+            let named = AgentName.forWorkspace(label: label)
+            guard mains.count <= 1 || mains.contains(named) else {
+                return Self.failure("2:several -main agents in \(workspaceId): \(mains.joined(separator: " "))")
+            }
+            let agent = mains.count == 1 ? mains[0] : named
+            if options["--start"] != nil {
+                guard options["--keep-context"] == nil else { return Self.failure("2:usage") }
+                return .success(start(workspaceId: workspaceId, agent: agent))
+            }
+            guard !prompt.isEmpty else { return Self.failure("2:empty prompt") }
+            return .success(enqueue(workspaceId: workspaceId, agent: agent, prompt: prompt))
         }
 
         func exchangeWithHerdr(_ request: Data) async throws -> Data {
@@ -145,7 +161,7 @@
             if holds.contains(step) {
                 await withCheckedContinuation { waiting[step] = $0 }
             }
-            if staleAt == step {
+            if staleAt == step || (staleAt == Self.nextCommand && !step.hasSuffix(":done")) {
                 staleAt = nil
                 throw MacLinkError.connectionLost
             }
@@ -195,12 +211,12 @@
             sequence += 1
             let id = "20261012120000-\(String(format: "%012d", sequence))-fa\(sequence)"
             let owner = scenario.agents?.first { $0.name == agent }?.workspaceId
-            let tab = scenario.tabs?.first { $0.workspaceId == workspaceId && $0.number == 1 }
+            let tab = scenario.tabs?.first { $0.workspaceId == workspaceId }
             let pending = (scenario.jobs ?? []).contains { $0.agent == agent && ($0.state == "queued" || $0.state == "sending") }
             let error: String? =
                 if pending { nil } else if let owner {
                     owner == workspaceId ? nil : "agent \(agent) belongs to workspace \(owner)"
-                } else if tab != nil { scenario.startFailure } else { "tab 1 not found in \(workspaceId)" }
+                } else if tab != nil { scenario.startFailure } else { "first tab not found in \(workspaceId)" }
             if !pending && owner == nil && error == nil {
                 scenario.agents =
                     (scenario.agents ?? []) + [
@@ -223,7 +239,12 @@
             let isPane = agent.contains(":")
             let pending = (scenario.jobs ?? []).contains { $0.agent == agent && ($0.state == "queued" || $0.state == "sending") }
             guard let target = agents.first(where: { isPane ? $0.paneId == agent : $0.name == agent }) else {
-                return isPane ? ("failed", "no Claude left in pane \(agent)") : (pending ? "queued" : "sent", nil)
+                if isPane { return ("failed", "no Claude left in pane \(agent)") }
+                if pending { return ("queued", nil) }
+                guard scenario.tabs?.contains(where: { $0.workspaceId == workspaceId }) == true else {
+                    return ("failed", "first tab not found in \(workspaceId)")
+                }
+                return scenario.startFailure.map { ("failed", $0) } ?? ("sent", nil)
             }
             if isPane && target.kind != "claude" {
                 return ("failed", "no Claude left in pane \(agent)")
@@ -292,9 +313,35 @@
             (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
         }
 
-        static func dispatchArguments(of command: String) -> [String] {
-            guard let range = command.range(of: "dispatch.sh\" ", options: .backwards) else { return [] }
-            return shellWords(String(command[range.upperBound...]))
+        static func scriptArguments(of command: String) -> [String] {
+            for script in ["heraldr.sh\" ", "herdr-dispatch\" ", "herdr-dispatch' "] {
+                if let range = command.range(of: script, options: .backwards) {
+                    return shellWords(String(command[range.upperBound...]))
+                }
+            }
+            return command.contains("command -v herdr-dispatch") ? ["version"] : []
+        }
+
+        private static func step(of arguments: [String]) -> String {
+            guard let first = arguments.first else { return "install" }
+            return first == "enqueue" && arguments.contains("--start") ? "start" : first
+        }
+
+        private static func options(_ arguments: ArraySlice<String>) -> [String: String]? {
+            var options: [String: String] = [:]
+            var remaining = arguments[...]
+            while let flag = remaining.popFirst() {
+                switch flag {
+                case "--start", "--keep-context":
+                    options[flag] = ""
+                case "--workspace", "--label", "--pane":
+                    guard let value = remaining.popFirst() else { return nil }
+                    options[flag] = value
+                default:
+                    return nil
+                }
+            }
+            return options
         }
 
         private static func shellWords(_ text: String) -> [String] {
@@ -302,13 +349,18 @@
             var current = ""
             var quoted = false
             var inWord = false
+            var escaped = false
             for character in text {
-                if quoted {
+                if escaped {
+                    current.append(character)
+                    escaped = false
+                } else if quoted {
                     if character == "'" { quoted = false } else { current.append(character) }
                 } else if character == "'" {
                     quoted = true
                     inWord = true
                 } else if character == "\\" {
+                    escaped = true
                     inWord = true
                 } else if character == " " {
                     if inWord { words.append(current) }

@@ -64,8 +64,17 @@ require_positionals() {
   [ "$positional_count" -eq "$1" ] || usage_error "expected $1 argument(s)"
 }
 
+agent_dir() {
+  [ -d "$world/agents/$1" ] && { printf '%s' "$1"; return 0; }
+  for pane_file in "$world"/agents/*/pane_id; do
+    [ -f "$pane_file" ] || continue
+    [ "$(cat "$pane_file")" = "$1" ] && { basename "$(dirname "$pane_file")"; return 0; }
+  done
+  printf '%s' "$1"
+}
+
 agent_file() {
-  cat "$world/agents/$1/$2" 2>/dev/null
+  cat "$world/agents/$(agent_dir "$1")/$2" 2>/dev/null
 }
 
 agent_object() {
@@ -86,7 +95,7 @@ agent_info() {
 }
 
 require_agent() {
-  [ -d "$world/agents/$1" ] || herdr_error agent_not_found "agent target $1 not found"
+  [ -d "$world/agents/$(agent_dir "$1")" ] || herdr_error agent_not_found "agent target $1 not found"
 }
 
 status_matches() {
@@ -135,7 +144,7 @@ case "$command" in
     workspace_id="$(positional 1)"
     [ -f "$world/workspaces/$workspace_id" ] || herdr_error workspace_not_found "workspace $workspace_id not found"
     printf '{"id":"cli:workspace:get","result":{"type":"workspace_info","workspace":{"active_tab_id":"%s:t1","agent_status":"idle","focused":false,"label":"%s","number":%s,"pane_count":2,"tab_count":2,"workspace_id":"%s"}}}\n' \
-      "$workspace_id" "$(cut -f2 "$world/workspaces/$workspace_id")" "$(cut -f1 "$world/workspaces/$workspace_id")" "$workspace_id"
+      "$workspace_id" "$(cut -f2 "$world/workspaces/$workspace_id")" "$(cut -f1 "$world/workspaces/$workspace_id" | sed 's/^$/null/')" "$workspace_id"
     ;;
   "agent list")
     parse "" "" "$@"
@@ -153,7 +162,22 @@ case "$command" in
     parse "" "" "$@"
     require_positionals 1
     require_agent "$(positional 1)"
-    agent_info "$(positional 1)"
+    agent_info "$(agent_dir "$(positional 1)")"
+    ;;
+  "agent rename")
+    parse "--clear" "" "$@"
+    printf 'agent rename %s\n' "$*" >> "$world/renames"
+    echo '{"id":"cli:agent:rename","result":{"type":"ok"}}'
+    ;;
+  "pane run")
+    parse "" "" "$@"
+    printf '%s\n' "$*" >> "$world/runs"
+    echo '{"id":"cli:pane:run","result":{"type":"ok"}}'
+    ;;
+  "pane send-keys")
+    parse "" "" "$@"
+    printf '%s\n' "$*" >> "$world/keys"
+    echo '{"id":"cli:pane:send-keys","result":{"type":"ok"}}'
     ;;
   "agent wait")
     parse "" "--until --timeout" "$@"

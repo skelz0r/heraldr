@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http2";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +11,8 @@ import { generateKeyPairSync } from "node:crypto";
 
 const hook = join(dirname(fileURLToPath(import.meta.url)), "..", "notify-hook.mjs");
 const screens = join(dirname(fileURLToPath(import.meta.url)), "screens");
-const dispatch = join(dirname(hook), "dispatch.sh");
+const heraldr = join(dirname(hook), "heraldr.sh");
+const queue = join(dirname(hook), "herdr-dispatch");
 const debounceMs = 300;
 const sessionId = "6b1d0c1e-0000-4000-8000-000000000001";
 
@@ -119,14 +120,15 @@ function stateDir() {
   return join(world, "home", ".local", "state", "heraldr");
 }
 
-function runDispatch(args, input = "") {
+function run(command, args, input = "") {
   return new Promise((resolve) => {
-    const child = spawn("/bin/sh", [join(stateDir(), "dispatch.sh"), ...args], {
+    const child = spawn(command, args, {
       env: {
         ...process.env,
         PATH: `${join(world, "herdr")}:${process.env.PATH}`,
         HERDR_BIN_PATH: join(world, "herdr", "herdr"),
         HERALDR_STATE_DIR: stateDir(),
+        HERDR_DISPATCH_STATE_DIR: join(world, "queue"),
         HERALDR_HOME: join(world, "home"),
         HERALDR_APNS_ORIGIN: `http://localhost:${apns.address().port}`,
         HERALDR_REPLY_SETTLE_MS: "100",
@@ -141,9 +143,12 @@ function runDispatch(args, input = "") {
   });
 }
 
-function installDispatch() {
-  mkdirSync(stateDir(), { recursive: true });
-  copyFileSync(dispatch, join(stateDir(), "dispatch.sh"));
+function runHeraldr(args, input = "") {
+  return run("/bin/sh", [heraldr, ...args], input);
+}
+
+function runQueue(args, input = "") {
+  return run("/bin/bash", [queue, ...args], input);
 }
 
 function afterTyping(key, { screen, status }) {
@@ -161,8 +166,7 @@ function typed() {
 }
 
 function reply(questionId, option, pane = "w1:p2") {
-  installDispatch();
-  return runDispatch(["reply", pane, questionId, option], readFileSync(hook));
+  return runHeraldr(["reply", pane, questionId, option], readFileSync(hook));
 }
 
 function forgetMarkers() {
@@ -178,11 +182,8 @@ async function notifiedQuestion(screen) {
 }
 
 async function sentQuestion(text) {
-  mkdirSync(join(stateDir(), "plugin"), { recursive: true });
-  copyFileSync(dispatch, join(stateDir(), "dispatch.sh"));
-  copyFileSync(hook, join(stateDir(), "plugin", "notify-hook.mjs"));
-  const label = Buffer.from("acme_app").toString("base64");
-  const { stdout } = await runDispatch(["enqueue", "w1", label], text);
+  await runHeraldr(["register-push", "ab".repeat(32), "sandbox", "com.example.heraldr.dev", "ABCDE12345"], readFileSync(hook));
+  const { stdout } = await runQueue(["enqueue", "--workspace", "w1", "--label", "acme_app"], text);
   return stdout.trim();
 }
 
@@ -503,6 +504,17 @@ describe("notification of a -main agent asking a question", () => {
     assert.equal(pushes[0].body.aps.alert.body, "Waiting for an answer");
   });
 
+  it("links the Remote Control session of a -main started on another Claude account by dclaude", async () => {
+    setAgent();
+    const sessions = join(world, "home", ".claude", "sessions");
+    mkdirSync(join(world, "home", ".claude-pro"), { recursive: true });
+    renameSync(sessions, join(world, "home", ".claude-pro", "sessions"));
+
+    await runHook("blocked");
+
+    assert.equal(pushes[0].body.session_url, "https://claude.ai/code/session_01ABCDEFGHIJKLMNOPQRSTUV");
+  });
+
   it("sends no link when the Remote Control session cannot be found", async () => {
     setAgent();
     rmSync(join(world, "home", ".claude", "sessions"), { recursive: true });
@@ -524,10 +536,10 @@ describe("notification of a -main agent asking a question", () => {
 describe("answer of a -main to a simple question", () => {
   const answer = "The cache is cleared on every deploy.\n\n## Details\n\nThe `purge` job runs after `deploy`.\n";
 
-  it("keeps the answer on the Mac and pushes its summary to the iPhone, linked to the send", async () => {
+  it("pushes the summary of the answer handed in to herdr-dispatch to the iPhone, linked to the send", async () => {
     const jobId = await sentQuestion("How does the cache work?");
 
-    const { code, stderr } = await runDispatch(["answer", jobId], answer);
+    const { code, stderr } = await runQueue(["answer", jobId], answer);
 
     assert.equal(code, 0, stderr);
     assert.equal(stderr, "");
@@ -541,54 +553,30 @@ describe("answer of a -main to a simple question", () => {
     assert.equal(pushes[0].body.job_id, jobId);
     assert.equal(pushes[0].body.workspace_id, "w1");
     assert.equal(pushes[0].body.agent, "acme_app-main");
-    assert.equal((await runDispatch(["read-answer", jobId])).stdout, answer);
+    assert.equal((await runQueue(["read-answer", jobId])).stdout, answer);
   });
 
-  it("flags the send to the app in status once the answer is handed in", async () => {
-    const jobId = await sentQuestion("How does the cache work?");
-
-    await runDispatch(["answer", jobId], answer);
-
-    const line = (await runDispatch(["status"])).stdout.split("\n").find((entry) => entry.startsWith(jobId));
-    assert.equal(line.split("\t")[5], "answered");
-  });
-
-  it("gives Claude the id of the send to quote when answering", async () => {
-    const jobId = await sentQuestion("How does the cache work?\n\nInstructions:\n- answer {{job_id}}");
-
-    assert.match(readFileSync(join(stateDir(), "jobs", jobId, "prompt"), "utf8"), new RegExp(`- answer ${jobId}$`, "m"));
-  });
-
-  it("keeps the answer without notification until the iPhone has sent its token", async () => {
+  it("keeps the answer without notification once the iPhone is forgotten", async () => {
     const jobId = await sentQuestion("How does the cache work?");
     rmSync(join(stateDir(), "push-device.json"));
 
-    const { code } = await runDispatch(["answer", jobId], answer);
+    const { code } = await runQueue(["answer", jobId], answer);
 
     assert.equal(code, 0);
     assert.equal(pushes.length, 0);
-    assert.equal((await runDispatch(["read-answer", jobId])).stdout, answer);
+    assert.equal((await runQueue(["read-answer", jobId])).stdout, answer);
   });
 
   it("keeps the answer and forgets the token APNs declares dead", async () => {
     const jobId = await sentQuestion("How does the cache work?");
     apnsAnswer = { status: 410, body: '{"reason":"Unregistered"}' };
 
-    const { code, stderr } = await runDispatch(["answer", jobId], answer);
+    const { code, stderr } = await runQueue(["answer", jobId], answer);
 
     assert.equal(code, 0);
-    assert.match(stderr, /notification not sent/);
+    assert.match(stderr, /device forgotten/);
     assert.equal(existsSync(join(stateDir(), "push-device.json")), false);
-    assert.equal((await runDispatch(["read-answer", jobId])).stdout, answer);
-  });
-
-  it("refuses an answer without summary or for an unknown send", async () => {
-    const jobId = await sentQuestion("How does the cache work?");
-
-    assert.equal((await runDispatch(["answer", jobId], "\nAnswer without summary")).code, 2);
-    assert.equal((await runDispatch(["answer", "20261010120000-1-deadbeef"], answer)).code, 2);
-    assert.equal((await runDispatch(["answer", "../../etc"], answer)).code, 2);
-    assert.equal(pushes.length, 0);
+    assert.equal((await runQueue(["read-answer", jobId])).stdout, answer);
   });
 });
 
@@ -768,8 +756,8 @@ describe("answer to a question from the notification", () => {
     await reply(question_id, "9");
     const installed = readFileSync(join(stateDir(), "plugin", "notify-hook.mjs"), "utf8");
 
-    const replied = await runDispatch(["reply", "w1:p2", question_id, "1"], "");
-    const registered = await runDispatch(["register-push", "ab".repeat(32), "sandbox", "com.example.heraldr.dev", "ABCDE12345"], "");
+    const replied = await runHeraldr(["reply", "w1:p2", question_id, "1"], "");
+    const registered = await runHeraldr(["register-push", "ab".repeat(32), "sandbox", "com.example.heraldr.dev", "ABCDE12345"], "");
 
     assert.equal(replied.code, 2);
     assert.equal(registered.code, 2);

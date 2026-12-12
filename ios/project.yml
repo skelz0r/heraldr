@@ -31,7 +31,11 @@ targets:
     platform: iOS
     sources:
       - path: Heraldr
-      - path: ../mac/dispatch.sh
+      - path: ../mac/heraldr.sh
+        buildPhase: resources
+      - path: ../mac/herdr-dispatch
+        buildPhase: resources
+      - path: ../mac/herdr-dispatch.version
         buildPhase: resources
       - path: ../mac/notify-hook.mjs
         buildPhase: resources

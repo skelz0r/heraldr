@@ -53,6 +53,7 @@
         var transcriptionLocales: [String]?
         var failures: [String: String]?
         var startFailure: String?
+        var macDispatchVersion: String?
         var stalled: [String]?
         var notification: [String: FakeNotificationValue]?
         var notificationDelay: Double?

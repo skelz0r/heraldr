@@ -102,6 +102,7 @@ final class AppModel {
 
     private let environment: AppEnvironment
     private var link: (any MacTransport)?
+    private var queueResolver = QueueResolver()
     private var pollTask: Task<Void, Never>?
     private let lexiconKeeper: LexiconKeeper
     private var lexiconBackupTask: Task<Void, Never>?
@@ -234,7 +235,7 @@ final class AppModel {
         if workspaces.isEmpty { connection = .connecting }
         do {
             let herdr = HerdrClient(link: link)
-            let dispatcher = Dispatcher(link: link)
+            let dispatcher = Dispatcher(link: link, queue: queueResolver)
             let newWorkspaces = try await herdr.workspaces()
             let newAgents = try await herdr.agents()
             let newTabs = (try? await herdr.tabs()) ?? tabs
@@ -286,7 +287,7 @@ final class AppModel {
         guard let reply = question.reply else { return }
         do {
             guard let link else { throw MacLinkError.unreachable("no paired Mac") }
-            try await Dispatcher(link: link).reply(to: reply, choosing: option)
+            try await Dispatcher(link: link, queue: queueResolver).reply(to: reply, choosing: option)
             notice = Notice(kind: .sent, title: "Answer sent to \(question.agent)", detail: option.label)
             await refresh()
         } catch {
@@ -317,7 +318,7 @@ final class AppModel {
         guard entry?.answer == nil else { return }
         do {
             guard let link else { throw MacLinkError.unreachable("no paired Mac") }
-            let answer = try await Dispatcher(link: link).answer(toJob: notification.jobId)
+            let answer = try await Dispatcher(link: link, queue: queueResolver).answer(toJob: notification.jobId)
             history.receive(answer, forJob: notification.jobId)
             guard presentedAnswer?.id == notification.jobId else { return }
             presentedAnswer?.answer = answer
@@ -345,7 +346,7 @@ final class AppModel {
     private func registerPushDeviceIfNeeded() async {
         guard let link, let pushDevice, !pushDeviceRegistered else { return }
         do {
-            try await Dispatcher(link: link).registerPush(pushDevice)
+            try await Dispatcher(link: link, queue: queueResolver).registerPush(pushDevice)
             pushDeviceRegistered = true
         } catch {
             notice = Notice(kind: .failed, title: "Notifications not set up on the Mac", detail: error.localizedDescription)
@@ -362,7 +363,7 @@ final class AppModel {
     }
 
     private func syncLexicon() async {
-        guard let link, let restored = await lexiconKeeper.sync(with: Dispatcher(link: link).lexiconMirror) else { return }
+        guard let link, let restored = await lexiconKeeper.sync(with: Dispatcher(link: link, queue: queueResolver).lexiconMirror) else { return }
         notice = Notice(
             kind: .sent, title: "Lexicon restored from the Mac",
             detail: restored > 1 ? "\(restored) terms recovered from the backup." : "1 term recovered from the backup.")
@@ -375,7 +376,7 @@ final class AppModel {
 
     private func uploadDictationJournal() async {
         guard let link else { return }
-        await dictationJournal.upload(with: Dispatcher(link: link).journalMirror)
+        await dictationJournal.upload(with: Dispatcher(link: link, queue: queueResolver).journalMirror)
     }
 
     func send(
@@ -387,7 +388,7 @@ final class AppModel {
         let state = targetState(for: target)
         do {
             guard let link else { throw MacLinkError.unreachable("no paired Mac") }
-            let dispatcher = Dispatcher(link: link)
+            let dispatcher = Dispatcher(link: link, queue: queueResolver)
             let paneId = try target.tab.map { tab in
                 guard let paneId = tab.firstClaude(in: agents)?.paneId else { throw TargetError.noClaude(target) }
                 return paneId
@@ -420,7 +421,7 @@ final class AppModel {
         case .missing:
             return Notice(
                 kind: .sent, title: "Sent to \(label)",
-                detail: "The Mac starts Claude in tab 1, named \(AgentName.forWorkspace(label: target.workspace.label)), then hands it the request.")
+                detail: "The Mac starts Claude in the first tab, named \(AgentName.forWorkspace(label: target.workspace.label)), then hands it the request.")
         case .agent(let status, _) where status.isReady && (target.tab == nil || clearingContext):
             return Notice(kind: .sent, title: "Sent to \(label)", detail: "The Mac clears Claude's context, then hands it the request.")
         case .agent(let status, _) where status.isReady:
@@ -435,12 +436,12 @@ final class AppModel {
     func startMain(of workspace: Workspace) async {
         do {
             guard let link else { throw MacLinkError.unreachable("no paired Mac") }
-            let jobId = try await Dispatcher(link: link).startMain(of: workspace)
+            let jobId = try await Dispatcher(link: link, queue: queueResolver).startMain(of: workspace)
             guard !announcedStartFailures.contains(jobId) else { return }
             startedJobIds.insert(jobId)
             notice = Notice(
                 kind: .sent, title: "Starting Claude in \(workspace.label)",
-                detail: "The Mac starts Claude in tab 1, named \(AgentName.forWorkspace(label: workspace.label)).")
+                detail: "The Mac starts Claude in the first tab, named \(AgentName.forWorkspace(label: workspace.label)).")
         } catch {
             notice = Notice(kind: .failed, title: "Claude not started in \(workspace.label)", detail: error.localizedDescription)
         }
@@ -484,6 +485,7 @@ final class AppModel {
         guard let link = environment.connect(mac) else { return }
         self.mac = mac
         self.link = RedialingTransport(link)
+        queueResolver = QueueResolver()
         connection = .connecting
     }
 

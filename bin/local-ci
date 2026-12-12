@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 
 BASE_BRANCH="origin/main"
 SPEC="docs/spec.md"
-BEHAVIOUR_PATHS=(ios/Heraldr mac/dispatch.sh mac/notify-hook.mjs)
+BEHAVIOUR_PATHS=(ios/Heraldr mac/heraldr.sh mac/herdr-dispatch mac/notify-hook.mjs)
 
 step_durations=""
 ios_tests_skipped=false

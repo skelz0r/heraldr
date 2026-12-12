@@ -93,7 +93,7 @@ extension AppModel.TargetState {
 
     func nextSend(to target: Target, clearingContext: Bool = false) -> String {
         switch self {
-        case .missing: "A send will start Claude in tab 1, named \(AgentName.forWorkspace(label: target.workspace.label))."
+        case .missing: "A send will start Claude in the first tab, named \(AgentName.forWorkspace(label: target.workspace.label))."
         case .ambiguousMain(let names):
             "A send will fail: keep only one of \(names.joined(separator: ", ")), or name it \(AgentName.forWorkspace(label: target.workspace.label))."
         case .tabWithoutClaude: "A send will fail: restart Claude in this tab on the Mac."

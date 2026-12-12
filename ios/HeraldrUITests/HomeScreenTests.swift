@@ -81,7 +81,7 @@ final class HomeScreenTests: XCTestCase {
 
         let notice = notice(containing: "Starting Claude in Blog", in: app)
         waitFor(notice)
-        XCTAssertTrue(notice.label.contains("The Mac starts Claude in tab 1, named blog-main."))
+        XCTAssertTrue(notice.label.contains("The Mac starts Claude in the first tab, named blog-main."))
         capture("started-claude", in: app)
 
         blog.press(forDuration: 1)
