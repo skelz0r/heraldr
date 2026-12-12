@@ -35,7 +35,7 @@ RETRY_COUNT=0
 while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
     DEVICE_STATUS=$(xcrun xctrace list devices 2>&1 | grep "${DEVICE_UUID}" || echo "")
 
-    if echo "$DEVICE_STATUS" | grep -q "error:Device is busy"; then
+    if grep -q "error:Device is busy" <<< "$DEVICE_STATUS"; then
         echo "Device busy, waiting... (${RETRY_COUNT}/${MAX_RETRIES})"
         sleep 2
         RETRY_COUNT=$((RETRY_COUNT + 1))
