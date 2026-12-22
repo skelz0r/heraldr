@@ -263,12 +263,18 @@ Registration: on the first successful refresh of each launch, the app
 
 The hook, a short process per state change started by herdr:
 
-1. does nothing if the received state does not change the pane marker
-   (`~/.local/state/heraldr/notified/<pane>`): `blocked` already
-   notified, or another state with no pending notification
-2. 3 s debounce, then `herdr agent get <pane>`: the state must hold,
-   otherwise a newer event takes over. A state other than `blocked`
-   that holds clears the marker and rearms the pane
+1. `blocked`: 3 s debounce between two `herdr agent get <pane>`. No
+   longer `blocked`: nothing to notify. `state_change_seq` changed in
+   between: Claude resumed and asked something else, the debounce
+   starts again for that question. Without that number, a question
+   asked during the debounce of the previous one is notified at the
+   end of that debounce
+2. any other state rearms the pane: its markers
+   (`~/.local/state/heraldr/notified/<pane>.<state_change_seq>`) are
+   cleared if herdr says 3 s later that it is not `blocked`. A marker
+   without a number, left by an older hook or written when herdr gives
+   no `state_change_seq`, is cleared at once: nothing else tells the
+   next question from the one notified
 3. ignores any agent whose name does not end with `-main`
 4. session URL: `~/.claude/sessions/*.json` whose `sessionId` is
    `agent_session.value`, `https://claude.ai/code/<bridgeSessionId>`
@@ -287,8 +293,12 @@ The hook, a short process per state change started by herdr:
 6. ES256 JWT signed with the `.p8`, POST `/3/device/<token>` on
    `api.sandbox.push.apple.com` or `api.push.apple.com`,
    `apns-collapse-id` = agent name
-7. 200: marker set. 410 or `BadDeviceToken`: the device is forgotten
-   until the app's next launch. Errors go to stderr, readable with
+7. the marker is created before the POST, atomically: one marker per
+   pane and `state_change_seq`, so of several hooks awake for the same
+   question only one notifies, and a new question never meets the
+   marker of the previous one. It is removed when the notification did
+   not go out. 410 or `BadDeviceToken`: the device is forgotten until
+   the app's next launch. Errors go to stderr, readable with
    `herdr plugin log list --plugin heraldr`
 
 Payload: `aps.alert` (title = workspace label, subtitle =
@@ -326,7 +336,9 @@ action ──SSH──> heraldr.sh reply <pane> <question_id> <n>
   answered would answer the next question
 - the agent stays `blocked` when an AskUserQuestion has several
   questions, so herdr fires no event: `reply` notifies the next
-  question itself, `apns-collapse-id` replacing the previous one
+  question itself, `apns-collapse-id` replacing the previous one. Once
+  `state_change_seq` changed, herdr fired an event and the hook
+  notifies instead of `reply`
 - `reply` reinstalls the hook it receives on its standard input, as
   `register-push` does: an older hook on the Mac would not know
   `reply` and would exit 0 without typing anything
