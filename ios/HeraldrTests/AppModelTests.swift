@@ -168,9 +168,11 @@ struct SendNoticeTests {
         await session.model.refresh()
         try await session.model.send("Start over", to: target, clearingContext: true)
         #expect(session.model.notice?.detail == "The Mac clears Claude's context, then hands it the request.")
+        let sizes = await session.mac.prompts.map(\.utf8.count)
         #expect(
             await session.mac.commands.filter { $0.contains("--pane") } == [
-                "enqueue --workspace wS --pane wS:p9 --keep-context", "enqueue --workspace wS --pane wS:p9",
+                "enqueue --workspace wS --pane wS:p9 --keep-context --bytes \(sizes[0])",
+                "enqueue --workspace wS --pane wS:p9 --bytes \(sizes[1])",
             ])
     }
 
@@ -191,6 +193,17 @@ struct SendNoticeTests {
 @MainActor
 @Suite("Failed send")
 struct SendFailureTests {
+    @Test("a send announces its size in bytes, accents and emoji included, so that the Mac refuses it when the connection cuts it")
+    func announcedSize() async throws {
+        let session = await Session(world(agents: [tabClaude("idle")]))
+
+        try await session.model.send("Décale le café 📯", to: Target(try session.workspace("wS"), tab: try session.tab("wS:t2")))
+
+        let prompt = try #require(await session.mac.prompts.first)
+        #expect(prompt.utf8.count > prompt.count)
+        #expect(await session.mac.commands.contains { $0.hasSuffix("--bytes \(prompt.utf8.count)") })
+    }
+
     @Test("a send refused by the Mac reports its error to the preview and is marked failed in the history")
     func refusedByMac() async throws {
         let session = await Session(world(failures: ["enqueue": "2:invalid agent name: x"]))
@@ -386,8 +399,8 @@ struct SendImagesTests {
         try await session.model.send("The button overflows", images: [Data([1]), Data([2])], to: Target(session.workspace("wS")))
 
         let commands = await session.mac.commands.filter { $0.hasPrefix("attach") || $0.hasPrefix("enqueue") }
-        #expect(commands == ["attach jpg", "attach jpg", "enqueue --workspace wS --label Acme"])
         let prompt = try #require(await session.mac.prompts.first)
+        #expect(commands == ["attach jpg", "attach jpg", "enqueue --workspace wS --label Acme --bytes \(prompt.utf8.count)"])
         #expect(
             prompt.contains(
                 "The button overflows\n\nAttached screenshots, read them with Read:\n- /Users/me/.local/state/heraldr/attachments/capture-101.jpg\n- /Users/me/.local/state/heraldr/attachments/capture-102.jpg"
@@ -573,9 +586,11 @@ struct ResendTests {
 
         await session.model.resend(entry)
 
+        let sizes = await session.mac.prompts.map(\.utf8.count)
         #expect(
             await session.mac.commands.filter { $0.contains("--pane") || $0.hasPrefix("attach") } == [
-                "attach jpg", "enqueue --workspace wS --pane wS:p9", "enqueue --workspace wS --pane wS:p9",
+                "attach jpg", "enqueue --workspace wS --pane wS:p9 --bytes \(sizes[0])",
+                "enqueue --workspace wS --pane wS:p9 --bytes \(sizes[1])",
             ])
         #expect(session.model.history.entries.count == 2)
         #expect(session.model.history.entries.first?.attachments == entry.attachments)

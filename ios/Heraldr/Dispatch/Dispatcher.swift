@@ -96,7 +96,7 @@ struct Dispatcher: Sendable {
 
     func startMain(of workspace: Workspace) async throws -> String {
         let script = try await queue.script(using: self)
-        return try await enqueue(script, ["--workspace", workspace.id, "--label", workspace.label, "--start"], prompt: "")
+        return try await enqueueStart(script, ["--workspace", workspace.id, "--label", workspace.label])
     }
 
     private func enqueueRequest(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
@@ -118,14 +118,16 @@ struct Dispatcher: Sendable {
         }
     }
 
-    private func enqueue(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
+    private func enqueueStart(_ script: QueueScript, _ arguments: [String]) async throws -> String {
         try await installScript()
-        return try await runEnqueue(script, arguments, prompt: prompt)
+        return try await runEnqueue(script, arguments + ["--start"], prompt: nil)
     }
 
-    private func runEnqueue(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
-        let command = "\(script.invocation) enqueue \(arguments.map(ShellWord.quoted).joined(separator: " "))"
-        let result = try await queued(link.run(command, input: Data(prompt.utf8), replayable: false), by: script)
+    private func runEnqueue(_ script: QueueScript, _ arguments: [String], prompt: String?) async throws -> String {
+        let input = Data((prompt ?? "").utf8)
+        let announcedSize = prompt == nil ? [] : ["--bytes", String(input.count)]
+        let command = "\(script.invocation) enqueue \((arguments + announcedSize).map(ShellWord.quoted).joined(separator: " "))"
+        let result = try await queued(link.run(command, input: input, replayable: false), by: script)
         guard result.exitStatus == 0 else { throw failure(result) }
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }

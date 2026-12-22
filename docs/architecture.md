@@ -135,7 +135,9 @@ user's login shell non interactively, so `command -v` sees the PATH of
 
 `Dispatcher` sends with the chosen script: `enqueue --workspace <id>
 --label <label>` (the app always gives the label, no round trip to
-herdr), `--pane <pane_id> [--keep-context]` for a tab, `--start` for
+herdr), `--pane <pane_id> [--keep-context]` for a tab, both with
+`--bytes <size of the prompt>` since `sshd` closes the input of a cut
+connection as if the prompt were complete, `--start` for
 "Start Claude", `status` at each refresh, `read-answer`. The answer
 command quoted in the instructions (`PromptEnvelope`) is the same
 script, so Claude answers through the queue that holds its job.
@@ -375,7 +377,7 @@ states, `queued`/`sent`/`failed` jobs, answers, starting history and
 lexicon, failures per command (`enqueue`, `attach`, `tab.list`…) or
 unreachable Mac. It interprets the commands `Dispatcher` sends to
 `herdr-dispatch` (`version` through `command -v`, `enqueue` and its
-`--pane`, `--keep-context`, `--start`, `status`, `read-answer`) and to
+`--pane`, `--keep-context`, `--bytes`, `--start`, `status`, `read-answer`) and to
 `heraldr.sh` (`install-dispatch`, `configure-relay`, `attach`,
 `reply`, `lexicon-get|put`), and answers herdr requests in the real
 shape, extra fields included. Without `macDispatchVersion` in the
