@@ -204,6 +204,8 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         return true
     }
 
+    private typealias Hunk = (before: Range<Int>, after: Range<Int>)
+
     private static func restoringTerms(
         of known: Set<KnownReplacement>, from proposed: String, to edited: String
     ) -> (text: String, undone: [KnownReplacement]) {
@@ -211,49 +213,69 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         let after = words(edited)
         let beforeKeys = before.map(key)
         let afterKeys = after.map(key)
+        let hunks = changedHunks(beforeKeys, afterKeys)
         let candidates =
             known
             .map { (replacement: $0, term: words($0.term), heard: words($0.heard)) }
-            .filter { !$0.term.isEmpty && !$0.heard.isEmpty && beforeKeys.contains($0.term) && afterKeys.contains($0.heard) }
-            .sorted { ($0.heard.count, $0.replacement.heard) > ($1.heard.count, $1.replacement.heard) }
-        guard !candidates.isEmpty else { return (edited, []) }
+            .sorted {
+                ($0.heard.count, $0.term.count, $0.replacement.heard, $0.replacement.term)
+                    > ($1.heard.count, $1.term.count, $1.replacement.heard, $1.replacement.term)
+            }
 
-        var common = Array(repeating: Array(repeating: 0, count: after.count + 1), count: before.count + 1)
-        func undoable(_ i: Int, _ j: Int) -> [(replacement: KnownReplacement, term: Int, heard: Int, common: Int)] {
-            candidates
-                .filter { beforeKeys[i...].starts(with: $0.term) && afterKeys[j...].starts(with: $0.heard) }
-                .map { ($0.replacement, $0.term.count, $0.heard.count, $0.term.count + common[i + $0.term.count][j + $0.heard.count]) }
-        }
-        for i in before.indices.reversed() {
-            for j in after.indices.reversed() {
-                let unchanged = beforeKeys[i] == afterKeys[j] ? common[i + 1][j + 1] + 1 : 0
-                let undone = undoable(i, j).map(\.common).max() ?? 0
-                common[i][j] = max(unchanged, undone, common[i + 1][j], common[i][j + 1])
+        var undone: [(replacement: KnownReplacement, change: Hunk)] = []
+        for candidate in candidates {
+            let heardRanges = occurrences(of: candidate.heard, in: afterKeys)
+            guard !heardRanges.isEmpty else { continue }
+            for term in occurrences(of: candidate.term, in: beforeKeys) {
+                for heard in heardRanges {
+                    guard
+                        let change = Self.change(replacing: term, with: heard, in: hunks),
+                        !undone.contains(where: { crosses($0.change.before, change.before) || crosses($0.change.after, change.after) })
+                    else { continue }
+                    undone.append((candidate.replacement, change))
+                }
             }
         }
 
         var restored: [String] = []
-        var undone: [KnownReplacement] = []
-        var i = 0
-        var j = 0
-        while i < before.count, j < after.count {
-            if let match = undoable(i, j).first(where: { $0.common == common[i][j] }) {
-                restored += before[i..<i + match.term]
-                undone.append(match.replacement)
-                i += match.term
-                j += match.heard
-            } else if beforeKeys[i] == afterKeys[j], common[i][j] == common[i + 1][j + 1] + 1 {
-                restored.append(after[j])
-                i += 1
-                j += 1
-            } else if common[i][j + 1] >= common[i + 1][j] {
-                restored.append(after[j])
-                j += 1
-            } else {
-                i += 1
-            }
+        var cursor = 0
+        let changes = undone.map(\.change)
+            .sorted { ($0.after.lowerBound, $0.before.lowerBound) < ($1.after.lowerBound, $1.before.lowerBound) }
+        for change in changes {
+            restored += after[cursor..<change.after.lowerBound] + before[change.before]
+            cursor = change.after.upperBound
         }
-        return ((restored + after[j...]).joined(separator: " "), undone)
+        return ((restored + after[cursor...]).joined(separator: " "), undone.map(\.replacement))
+    }
+
+    private static func change(replacing term: Range<Int>, with heard: Range<Int>, in hunks: [Hunk]) -> Hunk? {
+        let touched = hunks.filter { term.overlaps($0.before) || heard.overlaps($0.after) }
+        guard
+            let first = touched.first,
+            let last = touched.last,
+            touched.allSatisfy({ reaches(term, $0.before) && reaches(heard, $0.after) }),
+            max(0, first.before.lowerBound - term.lowerBound) == max(0, first.after.lowerBound - heard.lowerBound),
+            max(0, term.upperBound - last.before.upperBound) == max(0, heard.upperBound - last.after.upperBound)
+        else { return nil }
+        return (
+            max(term.lowerBound, first.before.lowerBound)..<min(term.upperBound, last.before.upperBound),
+            max(heard.lowerBound, first.after.lowerBound)..<min(heard.upperBound, last.after.upperBound)
+        )
+    }
+
+    private static func reaches(_ range: Range<Int>, _ changed: Range<Int>) -> Bool {
+        changed.isEmpty ? (range.lowerBound...range.upperBound).contains(changed.lowerBound) : range.overlaps(changed)
+    }
+
+    private static func crosses(_ one: Range<Int>, _ other: Range<Int>) -> Bool {
+        one.lowerBound < other.upperBound && other.lowerBound < one.upperBound
+    }
+
+    private static func occurrences(of phrase: [String], in keys: [String]) -> [Range<Int>] {
+        guard !phrase.isEmpty, phrase.count <= keys.count else { return [] }
+        return (0...keys.count - phrase.count)
+            .map { $0..<$0 + phrase.count }
+            .filter { Array(keys[$0]) == phrase }
     }
 
     private mutating func place(_ term: DictationTerm) {

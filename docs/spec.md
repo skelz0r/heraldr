@@ -455,8 +455,10 @@ the Action button leads to the dictation on Home (§5.3).
   those learned from an earlier burst of the same send. The rest of
   the text is then compared as if the term had been left in place: a
   correction in the same send, even right next to it, is still
-  learned, and a variant put back does not count as a changed word. A
-  rewrite removes no variant either
+  learned, and a variant put back does not count as a changed word.
+  Only words the user changed can undo a replacement: a text sent
+  untouched, or a deleted sentence, removes no variant, nor does a
+  rewrite
 - the lexicon is kept on the iPhone, in a versioned JSON file
   (`dictation-lexicon.json`, Application Support):
 

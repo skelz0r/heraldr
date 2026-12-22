@@ -196,6 +196,58 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["git push ← on push"])
     }
 
+    @Test("a term sent untouched keeps the variant it contains")
+    func untouchedTermKeepsVariantItContains() {
+        var lexicon = DictationLexicon()
+        lexicon.define("GitHub Actions", heard: ["GitHub"])
+
+        lexicon.learn(
+            sent: "Check the GitHub Actions logs for errors",
+            origin: dictated("Check the GitHub Actions logs for errors"))
+
+        #expect(summary(lexicon) == ["GitHub Actions ← GitHub"])
+    }
+
+    @Test("a correction next to a term is learned even when both together read like a variant of the term")
+    func correctionReadingLikeAVariantIsLearned() {
+        var lexicon = DictationLexicon()
+        lexicon.define("GitHub", heard: ["GitHub Actions"])
+
+        lexicon.learn(
+            sent: "Check the GitHub Actions logs for errors",
+            origin: dictated("Check the GitHub auctions logs for errors"))
+
+        #expect(summary(lexicon) == ["Actions logs ← auctions logs", "GitHub ← GitHub Actions"])
+    }
+
+    @Test("deleting a sentence with a term, next to one with its variant, teaches and forgets nothing")
+    func deletedSentenceIsNotAnUndoneReplacement() {
+        var lexicon = DictationLexicon()
+        lexicon.define("Amazon Web Services", heard: ["AWS"])
+        let dictated = DictatedText(
+            .cleaned("Update the tests.", raw: "Update the tests."),
+            after: "Remove Amazon Web Services. Keep AWS in the list of allowed labels.")
+
+        lexicon.learn(
+            sent: "Keep AWS in the list of allowed labels.\nUpdate the tests.",
+            origin: .dictated(dictated))
+
+        #expect(summary(lexicon) == ["Amazon Web Services ← AWS"])
+    }
+
+    @Test("two undone replacements sharing a word both forget their variant")
+    func overlappingRevertedReplacementsForgetTheirVariants() {
+        var lexicon = DictationLexicon()
+        lexicon.define("the billing", heard: ["our billing"])
+        lexicon.define("billing service", heard: ["billing server"])
+
+        lexicon.learn(
+            sent: "Check our billing server logs for errors",
+            origin: dictated("Check the billing service logs for errors"))
+
+        #expect(summary(lexicon) == ["billing service", "the billing"])
+    }
+
     @Test("a correction taken back teaches nothing, even when what was heard was also corrected into another term")
     func correctionTakenBackAfterItsVariantMovedTeachesNothing() {
         var lexicon = DictationLexicon()
