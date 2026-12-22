@@ -109,6 +109,7 @@ final class AppModel {
     private let dictationJournal: DictationJournal
     private var refreshing = false
     private var refreshRequestedWhileRefreshing = false
+    private var paused = false
 
     init(environment: AppEnvironment = .live) {
         self.environment = environment
@@ -223,6 +224,10 @@ final class AppModel {
             return
         }
         refreshing = true
+        await Task { await refreshUntilSettled() }.value
+    }
+
+    private func refreshUntilSettled() async {
         defer { refreshing = false }
         repeat {
             refreshRequestedWhileRefreshing = false
@@ -476,7 +481,13 @@ final class AppModel {
         history.remove(id)
     }
 
+    func resume() async {
+        paused = false
+        await refresh()
+    }
+
     func pause() {
+        paused = true
         pollTask?.cancel()
         pollTask = nil
     }
@@ -518,10 +529,11 @@ final class AppModel {
 
     private func schedulePolling() {
         pollTask?.cancel()
+        guard !paused else { return }
         let watchedTabWorking = selectedTarget?.tab?.firstClaude(in: agents)?.agentStatus == .working
         guard jobs.contains(where: \.isPending) || watchedTabWorking || agents.contains(where: { $0.name != nil && $0.agentStatus == .working }) else { return }
-        pollTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+        pollTask = Task { [weak self, pollingInterval = environment.pollingInterval] in
+            try? await Task.sleep(for: pollingInterval)
             guard !Task.isCancelled else { return }
             await self?.refresh()
         }

@@ -85,7 +85,9 @@ others stay as fallbacks (LAN then Tailscale).
   after each send or start (§6.6), then every 5 s as long as a send
   or start is queued, a named
   agent is working or the Claude of the targeted tab (§4.2) is
-  working; stopped in the background
+  working; stopped in the background. A refresh under way always runs
+  to its end: changing the target, sending or leaving the app never
+  cuts it, so never shows the Mac as unreachable
 
 ## 4. Main screen
 

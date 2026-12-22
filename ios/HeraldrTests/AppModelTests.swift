@@ -9,9 +9,11 @@ private struct Session {
     let model: AppModel
     let suite: String
 
-    init(_ scenario: FakeMacScenario, suite: String = "heraldr-tests-\(UUID().uuidString)") async {
+    init(
+        _ scenario: FakeMacScenario, suite: String = "heraldr-tests-\(UUID().uuidString)", pollingInterval: Duration = .seconds(5)
+    ) async {
         mac = FakeMac(scenario)
-        model = AppModel(environment: .fake(scenario, mac: mac, suiteName: suite))
+        model = AppModel(environment: .fake(scenario, mac: mac, suiteName: suite, pollingInterval: pollingInterval))
         self.suite = suite
         await model.refresh()
     }
@@ -28,6 +30,25 @@ private struct Session {
 
     func tab(_ id: String) throws -> Tab {
         try #require(model.tabs.first { $0.id == id })
+    }
+}
+
+private func eventually(
+    _ expectation: String, isolation: isolated (any Actor)? = #isolation, _ condition: () async -> Bool
+) async {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+    while !(await condition()) {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("still waiting after 20 s: \(expectation)")
+            return
+        }
+        await Task.yield()
+    }
+}
+
+extension FakeMac {
+    fileprivate func reached(_ step: String) async {
+        await eventually("the Mac receives \(step)") { self.isWaiting(at: step) }
     }
 }
 
@@ -306,6 +327,53 @@ struct RefreshTests {
         await first.value
 
         #expect(session.model.workspaces.map(\.id).contains("wN"))
+    }
+
+    @Test("touching a tile while a periodic refresh runs does not show the Mac as unreachable")
+    func selectDuringPeriodicRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "working")]), pollingInterval: .milliseconds(10))
+        await session.mac.hold("workspace.list")
+        await session.mac.reached("workspace.list")
+
+        session.model.select(try session.workspace("wM"))
+        await session.mac.release("workspace.list", keepHolding: true)
+        await session.mac.reached("workspace.list")
+
+        #expect(session.model.connection == .online)
+        await session.mac.release("workspace.list")
+    }
+
+    @Test("a refresh requested while a periodic refresh runs does not show the Mac as unreachable")
+    func refreshDuringPeriodicRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "working")]), pollingInterval: .milliseconds(10))
+        await session.mac.hold("workspace.list")
+        await session.mac.reached("workspace.list")
+
+        await session.model.refresh()
+        for _ in 1...2 {
+            await session.mac.release("workspace.list", keepHolding: true)
+            await session.mac.reached("workspace.list")
+        }
+
+        #expect(session.model.connection == .online)
+        await session.mac.release("workspace.list")
+    }
+
+    @Test("leaving the app during a periodic refresh lets it finish, then stops refreshing")
+    func pauseDuringPeriodicRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "working")]), pollingInterval: .milliseconds(10))
+        await session.mac.hold("workspace.list")
+        await session.mac.reached("workspace.list")
+        await session.mac.update { $0.workspaces?.append(.init(id: "wN", number: 4, label: "New")) }
+
+        session.model.pause()
+        await session.mac.release("workspace.list")
+        await eventually("the refresh ends") { session.model.connection != .online || session.model.workspaces.count == 4 }
+
+        #expect(session.model.connection == .online)
+        let refreshes = await session.mac.commands.filter { $0 == "workspace.list" }.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await session.mac.commands.filter { $0 == "workspace.list" }.count == refreshes)
     }
 
     @Test("an agent without tab_id or workspace_id does not prevent reading the others")

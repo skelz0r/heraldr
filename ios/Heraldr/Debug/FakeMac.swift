@@ -161,6 +161,7 @@
             if holds.contains(step) {
                 await withCheckedContinuation { waiting[step] = $0 }
             }
+            try Task.checkCancellation()
             if staleAt == step || (staleAt == Self.nextCommand && !step.hasSuffix(":done")) {
                 staleAt = nil
                 throw MacLinkError.connectionLost

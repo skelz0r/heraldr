@@ -35,7 +35,7 @@ struct HeraldrApp: App {
             }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
-                case .active: Task { await model.refresh() }
+                case .active: Task { await model.resume() }
                 case .background: model.pause()
                 default: break
                 }

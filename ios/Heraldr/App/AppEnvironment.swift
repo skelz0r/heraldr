@@ -12,6 +12,7 @@ struct AppEnvironment {
     let requestNotifications: @MainActor () async -> Void
     let openURL: @MainActor (URL) async -> Bool
     let alert: @MainActor (String, String) async -> Void
+    let pollingInterval: Duration
 
     static var live: AppEnvironment {
         AppEnvironment(
@@ -36,7 +37,8 @@ struct AppEnvironment {
             openURL: { url in
                 await UIApplication.shared.open(url, options: [.universalLinksOnly: true])
             },
-            alert: postLocalNotification)
+            alert: postLocalNotification,
+            pollingInterval: .seconds(5))
     }
 
     static func postLocalNotification(title: String, body: String) async {

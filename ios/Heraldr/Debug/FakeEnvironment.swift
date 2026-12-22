@@ -7,7 +7,8 @@
         static let fakeDefaultsSuite = "com.skelz0r.heraldr.fake-mac"
 
         static func fake(
-            _ scenario: FakeMacScenario, mac: FakeMac? = nil, suiteName: String = fakeDefaultsSuite, relaunching: Bool = false
+            _ scenario: FakeMacScenario, mac: FakeMac? = nil, suiteName: String = fakeDefaultsSuite, relaunching: Bool = false,
+            pollingInterval: Duration = .seconds(5)
         ) -> AppEnvironment {
             let mac = mac ?? FakeMac(scenario)
             if !relaunching {
@@ -59,7 +60,8 @@
                 },
                 requestNotifications: { await scheduleNotification(of: scenario) },
                 openURL: { _ in false },
-                alert: postLocalNotification)
+                alert: postLocalNotification,
+                pollingInterval: pollingInterval)
         }
 
         private static func scheduleNotification(of scenario: FakeMacScenario) async {
