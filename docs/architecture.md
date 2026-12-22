@@ -195,8 +195,9 @@ successful refresh, on the already open `MacLink`, through
 
 `pair` calls `paired()`: empty lexicon, `lexicon-restore-pending` is
 raised and `sync` reads the Mac before any write; otherwise the next
-`sync` overwrites the Mac. The flag survives a relaunch, so that a
-failed read never lets a write overwrite the backup. `LexiconMirror`
+`sync` overwrites the Mac, unless a restore is already pending. The flag survives a relaunch, so that a
+failed read never lets a write overwrite the backup; a backup that does
+not decode keeps the flag raised too. `LexiconMirror`
 (two closures) is the test seam, the tests simulate the Mac without
 SSH.
 

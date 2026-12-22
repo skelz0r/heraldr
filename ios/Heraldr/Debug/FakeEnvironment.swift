@@ -6,6 +6,7 @@
     extension AppEnvironment {
         static let fakeDefaultsSuite = "com.skelz0r.heraldr.fake-mac"
 
+        @MainActor
         static func fake(
             _ scenario: FakeMacScenario, mac: FakeMac? = nil, suiteName: String = fakeDefaultsSuite, relaunching: Bool = false,
             connect: (@MainActor (PairedMac) -> any MacTransport)? = nil, pollingInterval: Duration = .seconds(5),
@@ -38,6 +39,9 @@
             }
             if let lexicon = scenario.lexicon {
                 lexiconStore.save(lexicon)
+            }
+            if scenario.lexiconBackupAtPairing != nil, !relaunching {
+                LexiconKeeper(store: lexiconStore).paired()
             }
             return AppEnvironment(
                 defaults: defaults,
@@ -96,7 +100,7 @@
             try? await center.add(UNNotificationRequest(identifier: "fake-mac-question-\(UUID().uuidString)", content: content, trigger: trigger))
         }
 
-        static var launch: AppEnvironment {
+        @MainActor static var launch: AppEnvironment {
             guard let scenario = FakeMacScenario.fromLaunch() else { return .live }
             return .fake(scenario)
         }

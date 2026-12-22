@@ -109,6 +109,47 @@ struct LexiconBackupTests {
         #expect(await mac.file == relaunched.lexicon.json)
     }
 
+    @Test(
+        "backup the app cannot read after a new pairing: it stays untouched on the Mac, and is restored once readable",
+        arguments: [
+            #"{"version":2,"terms":[]}"#,
+            #"{"version":1,"terms":[{"text":"","source":"typed","updatedAt":"2026-10-12T09:00:00Z","variants":[]}]}"#,
+            #"{"version":1,"terms":[{"text":"Acme","source":"typed","updatedAt":"2026-10-12T09:00:00Z","variants":[{"heard":"","source":"typed","count":0,"updatedAt":"2026-10-12T09:00:00Z"}]}]}"#,
+            #"{"version":1,"terms":[{"text":"Acme"}]}"#,
+            "not a lexicon",
+        ])
+    func unreadableBackupIsKept(unreadable: String) async {
+        let mac = FakeMac(file: Data(unreadable.utf8))
+        let keeper = LexiconKeeper(store: store)
+
+        keeper.paired()
+        await keeper.sync(with: mac.mirror)
+        keeper.update(lexicon([("git push", ["on push"])]))
+        await keeper.sync(with: mac.mirror)
+        #expect(await mac.file == Data(unreadable.utf8))
+        #expect(keeper.backupState == .unreadableOnMac)
+
+        await mac.write(lexicon([("Acme", ["ack me"])]).json)
+        let relaunched = LexiconKeeper(store: store)
+        let restored = await relaunched.sync(with: mac.mirror)
+
+        #expect(restored == 1)
+        #expect(texts(relaunched.lexicon) == ["git push", "Acme"])
+        #expect(await mac.file == relaunched.lexicon.json)
+    }
+
+    @Test("no backup or an empty one on the Mac after a new pairing: nothing is restored and backups start", arguments: ["", #"{"version":1,"terms":[]}"#])
+    func emptyBackupDoesNotBlock(content: String) async {
+        let mac = FakeMac(file: Data(content.utf8))
+        let keeper = LexiconKeeper(store: store)
+
+        keeper.paired()
+        let restored = await keeper.sync(with: mac.mirror)
+
+        #expect(restored == nil)
+        #expect(await mac.file == keeper.lexicon.json)
+    }
+
     @Test("a lexicon change is backed up once on the Mac, not at every connection")
     func changeIsBackedUpOnce() async {
         let mac = FakeMac()

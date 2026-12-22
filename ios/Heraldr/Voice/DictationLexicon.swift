@@ -324,6 +324,9 @@ extension DictationLexicon {
             throw DecodingError.dataCorruptedError(forKey: .version, in: container, debugDescription: "unknown format \(version)")
         }
         terms = try container.decode([DictationTerm].self, forKey: .terms)
+        guard terms.allSatisfy({ term in ([term.text] + term.variants.map(\.heard)).allSatisfy { !Self.words($0).isEmpty } }) else {
+            throw DecodingError.dataCorruptedError(forKey: .terms, in: container, debugDescription: "term or variant without a word")
+        }
     }
 
     func encode(to encoder: any Encoder) throws {

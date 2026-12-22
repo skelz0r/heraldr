@@ -266,9 +266,11 @@ lexicon (§5.2), "Dictation lexicon":
   in every dictation; a learned single-word variant is only hinted to
   the cleanup.", then the state of the backup on the Mac (§5.2):
   "Backed up on the Mac <relative date>.", "Not backed up on the Mac
-  yet: it will be at the next connection." or, with a restore pending,
+  yet: it will be at the next connection.", with a restore pending,
   "The lexicon backed up on the Mac will be restored at the next
-  connection."
+  connection." or, when that backup was read but not understood, "The
+  lexicon backed up on the Mac cannot be read: it is left as is, and
+  nothing is backed up until it can be restored."
 - swiping a row deletes the term and its variants ("Delete"); no
   "Clear all"
 - tapping a row opens "Edit term", the "+" button ("Add a term") opens
@@ -288,8 +290,9 @@ lexicon (§5.2), "Dictation lexicon":
   it keeps its own
 - changes are kept immediately and apply from the next dictation
 - with no term: "No terms", "Fix a misheard word in a dictation
-  preview: the term is added here when you send, with what was heard."
-  and "Add a term"
+  preview: the term is added here when you send, with what was heard.",
+  followed by the state of the backup when it cannot be read, and "Add a
+  term"
 
 "Installed build" tells which build is running:
 
@@ -479,9 +482,13 @@ the Action button leads to the dictation on Home (§5.3).
   "Lexicon restored from the Mac", "<n> terms recovered from the
   backup." (or "1 term recovered from the backup."). As long as the
   read fails, nothing is written on the Mac and it is retried at each
-  refresh, even after a relaunch. Missing, empty or unreadable backup:
-  nothing is taken over. Pairing with a non-empty lexicon: the backup
-  is not read, it is overwritten
+  refresh, even after a relaunch. Missing or empty backup: nothing is
+  taken over. Unreadable backup (not JSON, a higher version, a
+  malformed or empty term): nothing is taken over either, and it is handled like
+  a failed read, never overwritten; it is restored once the app is
+  updated or the file fixed on the Mac, and deleting the file starts
+  the backups again. Pairing with a non-empty lexicon: the backup
+  is not read, it is overwritten, except while a restore is pending
 - dictation journal, to measure the lexicon in real use, without
   displaying anything: each successful send of a dictation (not of a
   written or pasted text) adds an entry to the iPhone's journal

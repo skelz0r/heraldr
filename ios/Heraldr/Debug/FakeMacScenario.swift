@@ -54,6 +54,7 @@
         var answers: [String: String]?
         var history: [SentRequest]?
         var lexicon: DictationLexicon?
+        var lexiconBackupAtPairing: String?
         var dictation: Dictation?
         var dictationLanguage: String?
         var transcriptionLocales: [String]?
@@ -117,7 +118,14 @@
             "connecting": FakeMacScenario(stalled: ["workspace.list"]),
             "history": withHistory,
             "question": withQuestion,
+            "unreadable-lexicon-backup": withUnreadableLexiconBackup,
         ]
+
+        static var withUnreadableLexiconBackup: FakeMacScenario {
+            var scenario = demo
+            scenario.lexiconBackupAtPairing = #"{"version":2,"terms":[]}"#
+            return scenario
+        }
 
         static var withQuestion: FakeMacScenario {
             var scenario = demo

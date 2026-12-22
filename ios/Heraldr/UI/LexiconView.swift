@@ -12,6 +12,7 @@ struct LexiconView: View {
                     Label("No terms", systemImage: "text.badge.checkmark")
                 } description: {
                     Text("Fix a misheard word in a dictation preview: the term is added here when you send, with what was heard.")
+                    if backup == .unreadableOnMac { Text(backupStatus) }
                 } actions: {
                     Button("Add a term") { editing = TermDraft() }
                 }
@@ -57,6 +58,8 @@ struct LexiconView: View {
         switch backup {
         case .restorePending:
             "The lexicon backed up on the Mac will be restored at the next connection."
+        case .unreadableOnMac:
+            "The lexicon backed up on the Mac cannot be read: it is left as is, and nothing is backed up until it can be restored."
         case .changesPending:
             "Not backed up on the Mac yet: it will be at the next connection."
         case .savedOnMac(let date):

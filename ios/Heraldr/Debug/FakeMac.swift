@@ -22,6 +22,7 @@
             self.scenario = scenario
             holds = Set(scenario.stalled ?? [])
             staleAt = scenario.connectionLostAt
+            lexiconBackup = scenario.lexiconBackupAtPairing.map { Data($0.utf8) }
         }
 
         func goStale(failingAt step: String, with error: MacLinkError = .connectionLost) {

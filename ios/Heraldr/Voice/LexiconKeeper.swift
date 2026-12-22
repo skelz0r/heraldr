@@ -11,6 +11,7 @@ struct LexiconMirror: Sendable {
 final class LexiconKeeper {
     enum BackupState: Equatable {
         case restorePending
+        case unreadableOnMac
         case changesPending
         case savedOnMac(Date)
     }
@@ -25,6 +26,7 @@ final class LexiconKeeper {
     private(set) var lexicon: DictationLexicon
     private var syncing = false
     private var syncRequestedWhileSyncing = false
+    private var backupUnreadable = false
 
     private var restorePending: Bool {
         didSet { store.defaults.set(restorePending, forKey: Key.restorePending) }
@@ -47,7 +49,7 @@ final class LexiconKeeper {
     }
 
     var backupState: BackupState {
-        if restorePending { return .restorePending }
+        if restorePending { return backupUnreadable ? .unreadableOnMac : .restorePending }
         guard !backupNeeded, let backedUpAt else { return .changesPending }
         return .savedOnMac(backedUpAt)
     }
@@ -87,7 +89,10 @@ final class LexiconKeeper {
         var restored: Int?
         if restorePending {
             guard let data = try? await mirror.fetch() else { return nil }
-            if let backup = DictationLexicon(json: data), !backup.terms.isEmpty {
+            let backup = data.isEmpty ? DictationLexicon() : DictationLexicon(json: data)
+            backupUnreadable = backup == nil
+            guard let backup else { return nil }
+            if !backup.terms.isEmpty {
                 let merged = lexicon.restoring(from: backup)
                 guard store.save(merged) else { return nil }
                 lexicon = merged
