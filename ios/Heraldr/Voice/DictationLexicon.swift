@@ -118,11 +118,11 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         for revision in dictated.revisions(sentAs: sent) {
             let (restored, undone) = Self.restoringTerms(of: known, from: revision.proposed, to: revision.edited)
             guard let substitutions = Self.substitutions(from: revision.proposed, to: restored) else { continue }
-            for replacement in undone { forget(replacement) }
             for (heard, meant) in substitutions {
                 remember(heard: heard, as: meant, at: date)
                 known.insert(KnownReplacement(term: Self.key(meant), heard: Self.key(heard)))
             }
+            for replacement in undone { forget(replacement) }
         }
     }
 

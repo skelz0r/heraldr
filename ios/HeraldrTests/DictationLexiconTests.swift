@@ -212,6 +212,18 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["release branch ← main branch"])
     }
 
+    @Test("a term keeps its spelling when its last variant is undone and another one learned in the same send")
+    func termKeepsSpellingWhenItsVariantsChange() {
+        var lexicon = DictationLexicon()
+        lexicon.learn(sent: "Open the GitHub file tomorrow.", origin: dictated("Open the git hub file tomorrow."))
+
+        lexicon.learn(
+            sent: "Use github in the title and git hub in the example",
+            origin: dictated("Use guide hub in the title and GitHub in the example"))
+
+        #expect(summary(lexicon) == ["GitHub ← guide hub"])
+    }
+
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()
