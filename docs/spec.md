@@ -80,7 +80,8 @@ others stay as fallbacks (LAN then Tailscale).
   - "Refresh"
   - "Forget this Mac", confirmed by "Forget and pair again"; the key
     stays authorized on the Mac until it is removed from
-    `~/.ssh/authorized_keys`
+    `~/.ssh/authorized_keys`. A connection being dialed is closed as
+    soon as it answers: the forgotten Mac never comes back
 - refresh: when coming back to the foreground, on pull-to-refresh,
   after each send or start (§6.6), then every 5 s as long as a send
   or start is queued, a named

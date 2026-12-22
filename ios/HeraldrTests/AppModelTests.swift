@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -49,6 +50,32 @@ private func eventually(
 extension FakeMac {
     fileprivate func reached(_ step: String) async {
         await eventually("the Mac receives \(step)") { self.isWaiting(at: step) }
+    }
+}
+
+private actor DialedConnection: MacConnection {
+    private(set) var closed = false
+    var isConnected: Bool { !closed }
+
+    func run(_ command: String, input: Data, timeout: Duration) async throws -> CommandResult { .success("/Users/me") }
+    func exchangeWithHerdr(at socketPath: String, _ request: Data) async throws -> Data { Data() }
+    func close(timeout: Duration) async throws { closed = true }
+}
+
+private actor DialingMac {
+    let connection = DialedConnection()
+    private var pending: CheckedContinuation<Void, Never>?
+
+    var isDialed: Bool { pending != nil }
+
+    func answer(from address: String) async -> (connection: any MacConnection, address: String) {
+        await withCheckedContinuation { pending = $0 }
+        return (connection, address)
+    }
+
+    func pickUp() {
+        pending?.resume()
+        pending = nil
     }
 }
 
@@ -567,6 +594,31 @@ struct ConnectionTests {
         _ = try? await sending.value
 
         #expect(await session.mac.prompts.count == 1)
+    }
+
+    @Test("a Mac forgotten while the app is still dialing it stays forgotten once it answers")
+    func forgottenWhileDialing() async throws {
+        let suite = "heraldr-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let dialing = DialingMac()
+        let model = AppModel(
+            environment: .fake(
+                world(), suiteName: suite,
+                connect: { mac in
+                    MacLink(mac: mac, deviceKey: DeviceKey(privateKey: .init()), defaults: defaults) { mac, _ in
+                        await dialing.answer(from: mac.addresses[1])
+                    }
+                }))
+        let refreshing = Task { await model.refresh() }
+        await eventually("the Mac is dialed") { await dialing.isDialed }
+
+        await model.forgetMac()
+        await dialing.pickUp()
+        await refreshing.value
+
+        #expect(PairedMacStore.load(from: defaults) == nil)
+        #expect(model.mac == nil)
+        #expect(await dialing.connection.closed)
     }
 
     @Test("on a question tap, its workspace becomes the target; without an opened link, the card offers it")

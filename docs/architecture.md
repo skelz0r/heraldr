@@ -78,7 +78,9 @@ SSH actor that holds the connection and dials it when there is none,
 is its only real implementation: it turns the SSH errors of a dead
 connection (`channelFailed`, `connectionInvalidated`,
 `connectionFailed`, `unexpectedEOF`) into `MacLinkError.connectionLost`
-and forgets that connection, only if it is still the cached one.
+and forgets that connection, only if it is still the cached one. Once
+disconnected ("Forget this Mac"), a `MacLink` is closed for good: a
+dial that ends afterwards is closed and remembers no address.
 `AppModel` wraps the link in `RedialingTransport`, which on
 `connectionLost` runs the command once more on a new connection,
 unless the caller marked it `replayable: false` (`enqueue`,

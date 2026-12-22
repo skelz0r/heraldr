@@ -8,7 +8,7 @@
 
         static func fake(
             _ scenario: FakeMacScenario, mac: FakeMac? = nil, suiteName: String = fakeDefaultsSuite, relaunching: Bool = false,
-            pollingInterval: Duration = .seconds(5)
+            connect: (@MainActor (PairedMac) -> any MacTransport)? = nil, pollingInterval: Duration = .seconds(5)
         ) -> AppEnvironment {
             let mac = mac ?? FakeMac(scenario)
             if !relaunching {
@@ -46,7 +46,7 @@
                     let identifiers = scenario.transcriptionLocales ?? FakeMacScenario.defaultTranscriptionLocales
                     return TranscriptionLocales.sortedByName(identifiers.map(Locale.init(identifier:)))
                 },
-                connect: { _ in mac },
+                connect: { pairedMac in connect?(pairedMac) ?? mac.newLink() },
                 pair: { code in
                     let parsed: PairingCode
                     do throws(PairingCode.ParseError) {
