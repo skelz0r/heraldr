@@ -116,6 +116,12 @@
 
         private func enqueue(_ options: [String: String], prompt: Data) -> CommandResult {
             guard let workspaceId = options["--workspace"], !workspaceId.isEmpty else { return Self.failure("2:usage") }
+            if let announced = options["--bytes"] {
+                guard options["--start"] == nil, announced.wholeMatch(of: #/0|[1-9][0-9]*/#) != nil else { return Self.failure("2:usage") }
+                guard announced == String(prompt.count) else {
+                    return Self.failure("2:incomplete prompt: \(prompt.count) bytes received, \(announced) expected")
+                }
+            }
             if let pane = options["--pane"] {
                 guard options["--label"] == nil, options["--start"] == nil else { return Self.failure("2:usage") }
                 guard pane.wholeMatch(of: #/[A-Za-z0-9]+:[A-Za-z0-9]+/#) != nil else { return Self.failure("2:invalid pane: \(pane)") }
@@ -342,7 +348,7 @@
                 switch flag {
                 case "--start", "--keep-context":
                     options[flag] = ""
-                case "--workspace", "--label", "--pane":
+                case "--workspace", "--label", "--pane", "--bytes":
                     guard let value = remaining.popFirst() else { return nil }
                     options[flag] = value
                 default:

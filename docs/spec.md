@@ -560,6 +560,17 @@ the same time.
    than the one of its folder is never reused: its name is cleared and
    a new `-main` is started as in point 1; a `-main` whose session no
    account registry knows is reused
+8. a queue stopped by a restart of the Mac, or by the death of the
+   process that runs it, starts again at the next refresh of the app
+   that finds herdr running: the sends still waiting go out, in order
+9. a send interrupted that way while it was going out is never sent
+   again by itself: it fails with "interrupted while sending: Claude may
+   already have received this request, check before sending it again",
+   or counts as sent when Claude already answered it. The next send
+   leaves Claude up to 10 s to start on it
+10. a request cut on its way by a lost connection is refused by the
+    Mac: it never reaches Claude in part, nothing is queued. The app,
+    which got no reply, shows it as not confirmed (below)
 
 Notice after the send (5 s, closed on tap; a notice replacing another
 one stays 5 s in turn):
@@ -926,14 +937,23 @@ Called as `/bin/bash <script> …`; arguments quoted by the app.
 
 | Command | Standard input | Output |
 | --- | --- | --- |
-| `enqueue --workspace <id> --label <label>` | wrapped prompt | job id; code 2 with several `-main` agents and none `<slug>-main` (reason and names on stderr), or an empty prompt |
-| `enqueue --workspace <id> --pane <pane_id> [--keep-context]` | raw text | job id; `/clear` first unless `--keep-context`; code 2 for a `pane_id` outside `[A-Za-z0-9]+:[A-Za-z0-9]+` |
+| `enqueue --workspace <id> --label <label> --bytes <n>` | wrapped prompt | job id; code 2 with several `-main` agents and none `<slug>-main` (reason and names on stderr), an empty prompt, or a prompt whose size is not `<n>` bytes |
+| `enqueue --workspace <id> --pane <pane_id> [--keep-context] --bytes <n>` | text of the request after the dictation notice (§6.3) | job id; `/clear` first unless `--keep-context`; code 2 for a `pane_id` outside `[A-Za-z0-9]+:[A-Za-z0-9]+`, or a size other than `<n>` bytes |
 | `enqueue --workspace <id> --label <label> --start` | not read | job id of a `start` job (§6.6); code 2 as for a send |
 | `answer <job_id>` | summary on the first line, blank line, full answer | nothing; code 2 for an id outside `[0-9]{14}-[0-9]+-[0-9a-f]{8}`, an unknown job or an empty first line; then runs the `answered` hook, whose failure leaves the answer kept, reason on stderr, code 0 |
 | `read-answer <job_id>` | nothing | the answer as handed in; code 2 without an answer |
-| `status` | nothing | one line per job of the Mac: `id`, `workspace_id`, `agent`, `state`, `error`, `answered` (empty without an answer), `kind` (`send` or `start`), tab-separated |
+| `status` | nothing | restarts in the background the queues whose runner died (§6, points 8 and 9), then one line per job of the Mac: `id`, `workspace_id`, `agent`, `state`, `error`, `answered` (empty without an answer), `kind` (`send` or `start`), tab-separated |
 | `version` | nothing | see above |
 
+- `--bytes`: size of the standard input in bytes, before `{{job_id}}`
+  is replaced, a plain decimal without leading zero; the app always
+  gives it, except with `--start`, which refuses it. Another size on
+  the standard input is refused with "incomplete prompt: <received>
+  bytes received, <n> expected". Optional for the other callers, whose
+  prompt is then taken as it arrives
+- when the shell of the Mac runs in a UTF-8 locale, a prompt that is
+  not valid text (a character cut in two) is refused too, with
+  "unreadable prompt: invalid text"
 - the `-main` is resolved through `herdr agent list` (§6.4); without
   a `-main`, the job targets `<slug>-main`, created when processed
 - `agent`: name of the resolved `-main`, or `pane_id` for a send to a
