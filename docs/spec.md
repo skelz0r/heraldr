@@ -80,12 +80,14 @@ others stay as fallbacks (LAN then Tailscale).
   - "Refresh"
   - "Forget this Mac", confirmed by "Forget and pair again"; the key
     stays authorized on the Mac until it is removed from
-    `~/.ssh/authorized_keys`
+    `~/.ssh/authorized_keys`. A connection being dialed is closed as
+    soon as it answers: the forgotten Mac never comes back
 - refresh: when coming back to the foreground, on pull-to-refresh,
   after each send or start (§6.6), then every 5 s as long as a send
   or start is queued, a named
   agent is working or the Claude of the targeted tab (§4.2) is
-  working; stopped in the background
+  working; stopped in the background. Changing the target, sending or
+  leaving the app never cancels a refresh under way
 
 ## 4. Main screen
 
@@ -183,12 +185,16 @@ answer (§6.5).
 - workspace label (`<label> — <tab>` for a send to a tab), relative
   date, status: a lone 10 pt dot in the state's colour, with no text,
   background or icon; solid yellow pulsing while sending, hollow
-  yellow when queued, green once sent, red on failure. Colours specific
+  yellow when queued, green once sent, hollow red when not confirmed,
+  red on failure. Colours specific
   to the history, distinct from those of agent states. VoiceOver reads
-  the state (Sending…, Queued, Sent, Failed)
+  the state (Sending…, Queued, Sent, Not confirmed,
+  Failed)
 - the text, on four lines at most; "1 screenshot attached" or "<n>
   screenshots attached" in secondary below when the send had some; the
-  reason under a failed send, in the red of "Failed"
+  reason under a failed send, in the red of "Failed"; under a send not
+  confirmed, what happened and the advice to check before resending
+  (§6), in secondary, never cut
 - two icon-only actions, grey and without background, in the entry's
   header just before the dot; VoiceOver reads their name
 - "Copy" puts the text in the clipboard, without the screenshots, then
@@ -207,6 +213,8 @@ answer (§6.5).
   - workspaces not loaded yet: "Mac unreachable", "Resend the request
     once the workspaces have loaded."
   - send refused: "Failed to send to <label>" and the reason
+  - reply lost (§6): "Send to <label> not confirmed" and the same text
+    as in the history, with a question mark
 - swiping an entry deletes it ("Delete")
 - with no send: "No sends", "The last 20 sends will show up here."
 
@@ -398,7 +406,9 @@ the Action button leads to the dictation on Home (§5.3).
   with screenshots: an image alone does not say what to do with it; to
   a tab with no Claude, the send fails before the Mac: "No Claude left
   in <label> — <tab>: restart it on the Mac."; on failure, the error
-  shows above and the preview stays open; on success it closes
+  shows above and the preview stays open (for a send not confirmed
+  (§6), the keyboard closes so that the warning leaves the text
+  visible, and "Dictate more" keeps it); on success it closes
 - learning from corrections, without displaying anything: when Send is
   tapped on a dictation, the proposed text (cleaned up, or raw) is
   compared word by word with the sent text, ignoring case, accents and
@@ -601,7 +611,19 @@ the date, and the screenshots' paths once put on the Mac. Its status:
 | job created, `queued` or `sending` | Queued |
 | job `sent` | Sent |
 | failure before the Mac, or job `failed` | Failed, with the reason |
-| still "Sending…" when the app launches (crash during the send) | Failed, "Send interrupted before the Mac replied." |
+| no reply once the request may have left (connection lost, timeout, no job id) | Not confirmed, "<reason>. The Mac may have received the request: check in Claude before resending it." |
+| still "Sending…" when the app launches (app closed during the send) | Not confirmed, "Send interrupted before the Mac replied. The Mac may have received the request: check in Claude before resending it." |
+
+A send not confirmed may have created its job on the Mac: the app
+never sends it again by itself, and the preview shows the same text as
+the history. It keeps this status: the app does not guess which job of
+the queue is its own, since other senders of the Mac share it (§8.2).
+The screen refreshes right after, so the target shows whether Claude is
+working.
+
+The app asks iOS for background time from Send or "Resend" until the
+Mac has replied, so locking the iPhone or leaving the app right after
+does not cut the send, within the time iOS grants (about 30 s).
 
 A job purged by the Mac leaves the send at its last status. Only the
 20 most recent sends without an answer are kept, and separately the 20

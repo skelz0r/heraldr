@@ -98,24 +98,52 @@ enum SSHDialer {
     }
 }
 
+protocol MacConnection: AnyObject, Sendable {
+    var isConnected: Bool { get async }
+    func run(_ command: String, input: Data, timeout: Duration) async throws -> CommandResult
+    func exchangeWithHerdr(at socketPath: String, _ request: Data) async throws -> Data
+    func close(timeout: Duration) async throws
+}
+
+extension SSHConnection: MacConnection {
+    func run(_ command: String, input: Data, timeout: Duration) async throws -> CommandResult {
+        let result = try await execute(command, input: input, timeout: timeout)
+        return CommandResult(exitStatus: result.exitStatus, stdout: result.stdout, stderr: result.stderr)
+    }
+
+    func exchangeWithHerdr(at socketPath: String, _ request: Data) async throws -> Data {
+        try await exchangeStreamLocal(socketPath: socketPath, request: request, timeout: .seconds(10))
+    }
+}
+
 actor MacLink: MacTransport {
+    typealias Dial = @Sendable (PairedMac, SSHIdentity) async throws -> (connection: any MacConnection, address: String)
+
     private(set) var mac: PairedMac
     private let identity: SSHIdentity
     private let defaults: UserDefaults
-    private var connection: SSHConnection?
+    private let dial: Dial
+    private var connection: (any MacConnection)?
     private var home: String?
+    private var closed = false
 
-    init(mac: PairedMac, deviceKey: DeviceKey, defaults: UserDefaults) {
+    init(mac: PairedMac, deviceKey: DeviceKey, defaults: UserDefaults, dial: @escaping Dial = MacLink.dialOverSSH) {
         self.mac = mac
         self.identity = SSHIdentity(deviceKey)
         self.defaults = defaults
+        self.dial = dial
+    }
+
+    private static let dialOverSSH: Dial = { mac, identity in
+        try await SSHDialer.connect(
+            addresses: mac.addresses, port: mac.port, username: mac.username,
+            hostKeyFingerprint: mac.hostKeyFingerprint, identity: identity)
     }
 
     func run(_ command: String, input: Data, timeout: Duration, replayable: Bool) async throws -> CommandResult {
-        let result = try await onLiveConnection { connection in
-            try await connection.execute(command, input: input, timeout: timeout)
+        try await onLiveConnection { connection in
+            try await connection.run(command, input: input, timeout: timeout)
         }
-        return CommandResult(exitStatus: result.exitStatus, stdout: result.stdout, stderr: result.stderr)
     }
 
     func herdrSocketPath() async throws -> String {
@@ -132,17 +160,18 @@ actor MacLink: MacTransport {
     func exchangeWithHerdr(_ request: Data) async throws -> Data {
         let socketPath = try await herdrSocketPath()
         return try await onLiveConnection { connection in
-            try await connection.exchangeStreamLocal(socketPath: socketPath, request: request, timeout: .seconds(10))
+            try await connection.exchangeWithHerdr(at: socketPath, request)
         }
     }
 
     func disconnect() async {
+        closed = true
         let dropped = connection
         connection = nil
         try? await dropped?.close(timeout: .seconds(2))
     }
 
-    private func onLiveConnection<T: Sendable>(_ operation: (SSHConnection) async throws -> T) async throws -> T {
+    private func onLiveConnection<T: Sendable>(_ operation: (any MacConnection) async throws -> T) async throws -> T {
         let current = try await liveConnection()
         do {
             return try await operation(current)
@@ -160,17 +189,17 @@ actor MacLink: MacTransport {
         [.connectionInvalidated, .connectionFailed, .unexpectedEOF, .channelFailed].contains(error)
     }
 
-    private func liveConnection() async throws -> SSHConnection {
+    private func liveConnection() async throws -> any MacConnection {
+        guard !closed else { throw MacLinkError.unreachable("no paired Mac") }
         if let connection, await connection.isConnected {
             return connection
         }
         connection = nil
-        let dialed = try await SSHDialer.connect(
-            addresses: mac.addresses,
-            port: mac.port,
-            username: mac.username,
-            hostKeyFingerprint: mac.hostKeyFingerprint,
-            identity: identity)
+        let dialed = try await dial(mac, identity)
+        guard !closed else {
+            try? await dialed.connection.close(timeout: .seconds(2))
+            throw MacLinkError.unreachable("no paired Mac")
+        }
         if dialed.address != mac.addresses.first {
             mac = mac.preferring(dialed.address)
             PairedMacStore.save(mac, to: defaults)

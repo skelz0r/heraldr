@@ -16,18 +16,21 @@
         private var holds: Set<String> = []
         private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
         private var staleAt: String?
+        private var staleError = MacLinkError.connectionLost
 
         init(_ scenario: FakeMacScenario) {
             self.scenario = scenario
             holds = Set(scenario.stalled ?? [])
+            staleAt = scenario.connectionLostAt
         }
 
-        func goStale(failingAt step: String) {
+        func goStale(failingAt step: String, with error: MacLinkError = .connectionLost) {
             staleAt = step
+            staleError = error
         }
 
         func goStale() {
-            staleAt = Self.nextCommand
+            goStale(failingAt: Self.nextCommand)
         }
 
         private static let nextCommand = "*"
@@ -157,13 +160,18 @@
             staleAt = nil
         }
 
+        nonisolated func newLink() -> any MacTransport {
+            FakeLink(mac: self)
+        }
+
         private func pass(_ step: String) async throws {
             if holds.contains(step) {
                 await withCheckedContinuation { waiting[step] = $0 }
             }
+            try Task.checkCancellation()
             if staleAt == step || (staleAt == Self.nextCommand && !step.hasSuffix(":done")) {
                 staleAt = nil
-                throw MacLinkError.connectionLost
+                throw staleError
             }
             if let unreachable = scenario.unreachable {
                 throw MacLinkError.unreachable(unreachable)
@@ -373,6 +381,38 @@
             }
             if inWord { words.append(current) }
             return words
+        }
+    }
+
+    private actor FakeLink: MacTransport {
+        private let mac: FakeMac
+        private var closed = false
+
+        init(mac: FakeMac) {
+            self.mac = mac
+        }
+
+        func run(_ command: String, input: Data, timeout: Duration, replayable: Bool) async throws -> CommandResult {
+            try refuseWhenClosed()
+            let result = try await mac.run(command, input: input, timeout: timeout, replayable: replayable)
+            try refuseWhenClosed()
+            return result
+        }
+
+        func exchangeWithHerdr(_ request: Data) async throws -> Data {
+            try refuseWhenClosed()
+            let response = try await mac.exchangeWithHerdr(request)
+            try refuseWhenClosed()
+            return response
+        }
+
+        func disconnect() async {
+            closed = true
+            await mac.disconnect()
+        }
+
+        private func refuseWhenClosed() throws {
+            guard !closed else { throw MacLinkError.unreachable("no paired Mac") }
         }
     }
 

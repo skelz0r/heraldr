@@ -522,7 +522,6 @@ struct ComposeView: View {
 
     private func dictateFollowUp() {
         editorFocused = false
-        sendError = nil
         dictatingFollowUp = true
         stage = .recording
         Task { await startDictation() }
@@ -554,6 +553,7 @@ struct ComposeView: View {
             dismiss()
         } catch {
             sendError = error.localizedDescription
+            if error is UnconfirmedSend { editorFocused = false }
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
     }

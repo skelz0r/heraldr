@@ -12,7 +12,7 @@ final class AppModel {
     }
 
     struct Notice: Identifiable, Equatable {
-        enum Kind { case sent, queued, failed }
+        enum Kind { case sent, queued, unconfirmed, failed }
         let id = UUID()
         let kind: Kind
         let title: String
@@ -109,6 +109,7 @@ final class AppModel {
     private let dictationJournal: DictationJournal
     private var refreshing = false
     private var refreshRequestedWhileRefreshing = false
+    private var paused = false
 
     init(environment: AppEnvironment = .live) {
         self.environment = environment
@@ -223,6 +224,10 @@ final class AppModel {
             return
         }
         refreshing = true
+        await Task { await refreshUntilSettled() }.value
+    }
+
+    private func refreshUntilSettled() async {
         defer { refreshing = false }
         repeat {
             refreshRequestedWhileRefreshing = false
@@ -386,6 +391,8 @@ final class AppModel {
         let entryId = history.record(text, to: workspace, tab: target.tab, clearingContext: clearingContext)
         history.attach(entryId, paths: uploaded)
         let state = targetState(for: target)
+        let endBackgroundTask = environment.beginBackgroundTask("Send to \(target.label)")
+        defer { endBackgroundTask() }
         do {
             guard let link else { throw MacLinkError.unreachable("no paired Mac") }
             let dispatcher = Dispatcher(link: link, queue: queueResolver)
@@ -407,6 +414,10 @@ final class AppModel {
                     try await dispatcher.send(text, attachments: attachments, to: workspace)
                 }
             history.accept(entryId, jobId: jobId)
+        } catch let error as UnconfirmedSend {
+            history.leaveUnconfirmed(entryId, error: error.localizedDescription)
+            Task { await refresh() }
+            throw error
         } catch {
             history.fail(entryId, error: error.localizedDescription)
             throw error
@@ -449,6 +460,8 @@ final class AppModel {
     }
 
     func resend(_ entry: SentRequest) async {
+        let endBackgroundTask = environment.beginBackgroundTask("Resend to \(entry.targetLabel)")
+        defer { endBackgroundTask() }
         await refresh()
         guard !workspaces.isEmpty else {
             notice = Notice(kind: .failed, title: "Mac unreachable", detail: "Resend the request once the workspaces have loaded.")
@@ -467,6 +480,8 @@ final class AppModel {
         do {
             try await send(
                 entry.text, uploaded: entry.attachments ?? [], to: target, clearingContext: entry.clearsContext ?? false)
+        } catch let error as UnconfirmedSend {
+            notice = Notice(kind: .unconfirmed, title: "Send to \(entry.targetLabel) not confirmed", detail: error.localizedDescription)
         } catch {
             notice = Notice(kind: .failed, title: "Failed to send to \(entry.targetLabel)", detail: error.localizedDescription)
         }
@@ -476,7 +491,13 @@ final class AppModel {
         history.remove(id)
     }
 
+    func resume() async {
+        paused = false
+        await refresh()
+    }
+
     func pause() {
+        paused = true
         pollTask?.cancel()
         pollTask = nil
     }
@@ -518,10 +539,11 @@ final class AppModel {
 
     private func schedulePolling() {
         pollTask?.cancel()
+        guard !paused else { return }
         let watchedTabWorking = selectedTarget?.tab?.firstClaude(in: agents)?.agentStatus == .working
         guard jobs.contains(where: \.isPending) || watchedTabWorking || agents.contains(where: { $0.name != nil && $0.agentStatus == .working }) else { return }
-        pollTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+        pollTask = Task { [weak self, pollingInterval = environment.pollingInterval] in
+            try? await Task.sleep(for: pollingInterval)
             guard !Task.isCancelled else { return }
             await self?.refresh()
         }

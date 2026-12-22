@@ -55,6 +55,7 @@
         var startFailure: String?
         var macDispatchVersion: String?
         var stalled: [String]?
+        var connectionLostAt: String?
         var notification: [String: FakeNotificationValue]?
         var notificationDelay: Double?
 
@@ -156,7 +157,7 @@
                     "Fix the CSV export of invoices", acme, minutes: 40, status: .failed,
                     job: "20261012112000-000000000002-aa", error: "agent acme-main belongs to workspace wM"),
                 entry(
-                    "Rerun the search indexing", search, minutes: 300, status: .failed, error: SendHistory.interruptedError,
+                    "Rerun the search indexing", search, minutes: 300, status: .unconfirmed, error: SendHistory.interruptedError,
                     attachments: ["/Users/me/c.jpg"]),
                 entry(
                     "How does the thumbnail cache work?", home, minutes: 90, status: .sent,

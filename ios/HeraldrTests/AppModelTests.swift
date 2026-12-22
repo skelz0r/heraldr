@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 
@@ -9,9 +10,11 @@ private struct Session {
     let model: AppModel
     let suite: String
 
-    init(_ scenario: FakeMacScenario, suite: String = "heraldr-tests-\(UUID().uuidString)") async {
+    init(
+        _ scenario: FakeMacScenario, suite: String = "heraldr-tests-\(UUID().uuidString)", pollingInterval: Duration = .seconds(5)
+    ) async {
         mac = FakeMac(scenario)
-        model = AppModel(environment: .fake(scenario, mac: mac, suiteName: suite))
+        model = AppModel(environment: .fake(scenario, mac: mac, suiteName: suite, pollingInterval: pollingInterval))
         self.suite = suite
         await model.refresh()
     }
@@ -28,6 +31,51 @@ private struct Session {
 
     func tab(_ id: String) throws -> Tab {
         try #require(model.tabs.first { $0.id == id })
+    }
+}
+
+private func eventually(
+    _ expectation: String, isolation: isolated (any Actor)? = #isolation, _ condition: () async -> Bool
+) async {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+    while !(await condition()) {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("still waiting after 20 s: \(expectation)")
+            return
+        }
+        await Task.yield()
+    }
+}
+
+extension FakeMac {
+    fileprivate func reached(_ step: String) async {
+        await eventually("the Mac receives \(step)") { self.isWaiting(at: step) }
+    }
+}
+
+private actor DialedConnection: MacConnection {
+    private(set) var closed = false
+    var isConnected: Bool { !closed }
+
+    func run(_ command: String, input: Data, timeout: Duration) async throws -> CommandResult { .success("/Users/me") }
+    func exchangeWithHerdr(at socketPath: String, _ request: Data) async throws -> Data { Data() }
+    func close(timeout: Duration) async throws { closed = true }
+}
+
+private actor DialingMac {
+    let connection = DialedConnection()
+    private var pending: CheckedContinuation<Void, Never>?
+
+    var isDialed: Bool { pending != nil }
+
+    func answer(from address: String) async -> (connection: any MacConnection, address: String) {
+        await withCheckedContinuation { pending = $0 }
+        return (connection, address)
+    }
+
+    func pickUp() {
+        pending?.resume()
+        pending = nil
     }
 }
 
@@ -228,6 +276,107 @@ struct SendFailureTests {
 }
 
 @MainActor
+@Suite("Send the Mac may have received without the app knowing")
+struct UnconfirmedSendTests {
+    private func sendLosingTheReply(_ error: MacLinkError, in session: Session) async throws -> SentRequest {
+        await session.mac.hold("enqueue:done")
+        let acme = try session.workspace("wS")
+        let sending = Task { try await session.model.send("Fix the bug", to: Target(acme)) }
+        await session.mac.reached("enqueue:done")
+        await session.mac.goStale(failingAt: "enqueue:done", with: error)
+        await session.mac.release("enqueue:done")
+        await #expect(throws: (any Error).self) { try await sending.value }
+        return try #require(session.model.history.entries.first)
+    }
+
+    @Test(
+        "a reply lost once the Mac has the request is not announced as a failure: the history warns before a resend",
+        arguments: [
+            (MacLinkError.connectionLost, "Connection to the Mac lost"),
+            (MacLinkError.timedOut, "The Mac did not answer in time"),
+        ])
+    func replyLost(error: MacLinkError, reason: String) async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
+
+        let entry = try await sendLosingTheReply(error, in: session)
+
+        #expect(await session.mac.prompts.count == 1)
+        #expect(entry.status == .unconfirmed)
+        #expect(entry.error == "\(reason). The Mac may have received the request: check in Claude before resending it.")
+    }
+
+    @Test("a reply without a job id, from a channel closed too early, is not taken for a success")
+    func replyWithoutJobId() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")], failures: ["enqueue": "0:channel closed"]))
+
+        await #expect(throws: UnconfirmedSend.self) {
+            try await session.model.send("Fix the bug", to: Target(session.workspace("wS")))
+        }
+
+        #expect(session.model.history.entries.first?.status == .unconfirmed)
+        #expect(session.model.notice == nil)
+    }
+
+    @Test("a resend whose reply is lost says it may have been received, not that it failed")
+    func resendReplyLost() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
+        try await session.model.send("Fix the bug", to: Target(session.workspace("wS")))
+        let entry = try #require(session.model.history.entries.first)
+        await session.mac.goStale(failingAt: "enqueue:done")
+
+        await session.model.resend(entry)
+
+        #expect(session.model.notice?.title == "Send to Acme not confirmed")
+        #expect(
+            session.model.notice?.detail
+                == "Connection to the Mac lost. The Mac may have received the request: check in Claude before resending it.")
+    }
+
+    @Test("a send that finds the Mac unreachable before handing over the request is a failure")
+    func unreachableBeforeEnqueue() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
+        let acme = try session.workspace("wS")
+        await session.mac.hold("enqueue")
+        let sending = Task { try await session.model.send("Fix the bug", to: Target(acme)) }
+        await session.mac.reached("enqueue")
+        await session.mac.update { $0.unreachable = "timed out" }
+        await session.mac.release("enqueue")
+
+        await #expect(throws: (any Error).self) { try await sending.value }
+
+        #expect(await session.mac.prompts.isEmpty)
+        #expect(session.model.history.entries.first?.status == .failed)
+        #expect(session.model.history.entries.first?.error == "Mac unreachable (timed out)")
+    }
+
+    @Test("locking the iPhone right after Send leaves the app time to receive the Mac's reply")
+    func backgroundTime() async throws {
+        let scenario = world(agents: [main("acme-main", in: "wS", "idle")])
+        let mac = FakeMac(scenario)
+        var asked: [String] = []
+        var given = 0
+        let model = AppModel(
+            environment: .fake(
+                scenario, mac: mac, suiteName: "heraldr-tests-\(UUID().uuidString)",
+                beginBackgroundTask: { name in
+                    asked.append(name)
+                    return { given += 1 }
+                }))
+        await model.refresh()
+        let acme = try #require(model.workspaces.first { $0.id == "wS" })
+        await mac.hold("enqueue:done")
+        let sending = Task { try await model.send("Fix the bug", to: Target(acme)) }
+        await mac.reached("enqueue:done")
+
+        #expect(asked.count == 1)
+        #expect(given == 0)
+        await mac.release("enqueue:done")
+        try await sending.value
+        #expect(given == 1)
+    }
+}
+
+@MainActor
 @Suite("Screenshots attached to a send")
 struct SendImagesTests {
     @Test("screenshots are stored on the Mac one by one, then cited by their path in the request")
@@ -306,6 +455,53 @@ struct RefreshTests {
         await first.value
 
         #expect(session.model.workspaces.map(\.id).contains("wN"))
+    }
+
+    @Test("touching a tile while a periodic refresh runs does not show the Mac as unreachable")
+    func selectDuringPeriodicRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "working")]), pollingInterval: .milliseconds(10))
+        await session.mac.hold("workspace.list")
+        await session.mac.reached("workspace.list")
+
+        session.model.select(try session.workspace("wM"))
+        await session.mac.release("workspace.list", keepHolding: true)
+        await session.mac.reached("workspace.list")
+
+        #expect(session.model.connection == .online)
+        await session.mac.release("workspace.list")
+    }
+
+    @Test("a refresh requested while a periodic refresh runs does not show the Mac as unreachable")
+    func refreshDuringPeriodicRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "working")]), pollingInterval: .milliseconds(10))
+        await session.mac.hold("workspace.list")
+        await session.mac.reached("workspace.list")
+
+        await session.model.refresh()
+        for _ in 1...2 {
+            await session.mac.release("workspace.list", keepHolding: true)
+            await session.mac.reached("workspace.list")
+        }
+
+        #expect(session.model.connection == .online)
+        await session.mac.release("workspace.list")
+    }
+
+    @Test("leaving the app during a periodic refresh lets it finish, then stops refreshing")
+    func pauseDuringPeriodicRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "working")]), pollingInterval: .milliseconds(10))
+        await session.mac.hold("workspace.list")
+        await session.mac.reached("workspace.list")
+        await session.mac.update { $0.workspaces?.append(.init(id: "wN", number: 4, label: "New")) }
+
+        session.model.pause()
+        await session.mac.release("workspace.list")
+        await eventually("the refresh ends") { session.model.connection != .online || session.model.workspaces.count == 4 }
+
+        #expect(session.model.connection == .online)
+        let refreshes = await session.mac.commands.filter { $0 == "workspace.list" }.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await session.mac.commands.filter { $0 == "workspace.list" }.count == refreshes)
     }
 
     @Test("an agent without tab_id or workspace_id does not prevent reading the others")
@@ -499,6 +695,31 @@ struct ConnectionTests {
         _ = try? await sending.value
 
         #expect(await session.mac.prompts.count == 1)
+    }
+
+    @Test("a Mac forgotten while the app is still dialing it stays forgotten once it answers")
+    func forgottenWhileDialing() async throws {
+        let suite = "heraldr-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let dialing = DialingMac()
+        let model = AppModel(
+            environment: .fake(
+                world(), suiteName: suite,
+                connect: { mac in
+                    MacLink(mac: mac, deviceKey: DeviceKey(privateKey: .init()), defaults: defaults) { mac, _ in
+                        await dialing.answer(from: mac.addresses[1])
+                    }
+                }))
+        let refreshing = Task { await model.refresh() }
+        await eventually("the Mac is dialed") { await dialing.isDialed }
+
+        await model.forgetMac()
+        await dialing.pickUp()
+        await refreshing.value
+
+        #expect(PairedMacStore.load(from: defaults) == nil)
+        #expect(model.mac == nil)
+        #expect(await dialing.connection.closed)
     }
 
     @Test("on a question tap, its workspace becomes the target; without an opened link, the card offers it")

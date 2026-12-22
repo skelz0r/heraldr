@@ -7,6 +7,7 @@ final class SheetsTests: XCTestCase {
     }
 
     func testHistoryThenCopyResendSettingsAndLexicon() {
+        let interrupted = "Send interrupted before the Mac replied. The Mac may have received the request: check in Claude before resending it."
         let app = launch("history")
         let history = element("home.history", in: app)
         history.tap()
@@ -18,7 +19,7 @@ final class SheetsTests: XCTestCase {
         app.collectionViews.firstMatch.swipeUp()
         XCTAssertTrue(app.staticTexts["agent acme-main belongs to workspace wM"].exists)
         XCTAssertTrue(app.staticTexts["1 screenshot attached"].exists)
-        XCTAssertTrue(app.staticTexts["Send interrupted before the Mac replied."].exists)
+        XCTAssertTrue(app.staticTexts[interrupted].exists)
         capture("history-failures", in: app)
 
         app.buttons["Questions"].tap()

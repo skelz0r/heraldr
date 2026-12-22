@@ -126,11 +126,11 @@ struct HistoryView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            if entry.status == .failed, let error = entry.error {
+            if entry.status == .failed || entry.status == .unconfirmed, let error = entry.error {
                 Text(error)
                     .font(.footnote)
-                    .foregroundStyle(SentRequest.Status.failed.color)
-                    .lineLimit(3)
+                    .foregroundStyle(entry.status == .failed ? entry.status.color : .secondary)
+                    .lineLimit(entry.status == .failed ? 3 : nil)
             }
         }
         .padding(.vertical, 4)
@@ -188,8 +188,8 @@ struct SentStatusBadge: View {
 
     var body: some View {
         Circle()
-            .fill(status == .queued ? .clear : status.color)
-            .strokeBorder(status == .queued ? status.color : .clear, lineWidth: 2)
+            .fill(status.isHollow ? .clear : status.color)
+            .strokeBorder(status.isHollow ? status.color : .clear, lineWidth: 2)
             .frame(width: 10, height: 10)
             .background {
                 if status == .sending {

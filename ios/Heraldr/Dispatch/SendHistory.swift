@@ -25,6 +25,7 @@ struct SentRequest: Codable, Identifiable, Equatable, Sendable {
         case sending
         case queued
         case sent
+        case unconfirmed
         case failed
     }
 
@@ -49,7 +50,7 @@ struct SentRequest: Codable, Identifiable, Equatable, Sendable {
 
 struct SendHistory: Codable, Equatable, Sendable {
     static let capacity = 20
-    static let interruptedError = "Send interrupted before the Mac replied."
+    static let interruptedError = "Send interrupted before the Mac replied. \(UnconfirmedSend.advice)"
 
     private(set) var entries: [SentRequest] = []
 
@@ -82,6 +83,13 @@ struct SendHistory: Codable, Equatable, Sendable {
     mutating func fail(_ id: SentRequest.ID, error: String) {
         update(id) {
             $0.status = .failed
+            $0.error = error
+        }
+    }
+
+    mutating func leaveUnconfirmed(_ id: SentRequest.ID, error: String) {
+        update(id) {
+            $0.status = .unconfirmed
             $0.error = error
         }
     }
@@ -128,7 +136,7 @@ struct SendHistory: Codable, Equatable, Sendable {
 
     mutating func interruptPendingSends() {
         for index in entries.indices where entries[index].status == .sending {
-            entries[index].status = .failed
+            entries[index].status = .unconfirmed
             entries[index].error = Self.interruptedError
         }
     }

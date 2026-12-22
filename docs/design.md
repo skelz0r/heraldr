@@ -52,8 +52,13 @@ working and blocked take a color, and nothing competes with them. Color
 never carries the information alone: the status label is written under
 the target.
 
-Notices and history: sent in "ready" grey, queued in working blue,
-failed in red (`#D70015`, `#FF453A` in dark).
+Notices: sent in the color of done, queued in working blue, not confirmed
+and failed in the amber of blocked, told apart by their icon (question
+mark, warning triangle).
+
+History dots have their own colors: sending solid yellow, queued hollow
+yellow, sent green, failed solid red (`#D70015`, `#FF453A` in dark), not
+confirmed hollow red: maybe failed.
 
 ## Typography
 

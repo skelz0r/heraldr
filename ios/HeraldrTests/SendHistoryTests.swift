@@ -19,7 +19,7 @@ struct SendHistoryTests {
         #expect(history.entries.last?.text == "send 6")
     }
 
-    @Test("a send still in progress when the app relaunches keeps its text, marked interrupted")
+    @Test("a send still in progress when the app relaunches keeps its text, with a warning before a resend")
     func interruptedSendSurvivesRelaunch() throws {
         let defaults = try #require(UserDefaults(suiteName: "send-history-\(UUID())"))
         var history = SendHistory()
@@ -31,8 +31,10 @@ struct SendHistoryTests {
         let entry = try #require(relaunched.entries.first)
         #expect(entry.text == "text not to lose")
         #expect(entry.workspaceId == "w1")
-        #expect(entry.status == .failed)
-        #expect(entry.error == SendHistory.interruptedError)
+        #expect(entry.status == .unconfirmed)
+        #expect(
+            entry.error
+                == "Send interrupted before the Mac replied. The Mac may have received the request: check in Claude before resending it.")
     }
 
     @Test("a send refused before reaching the Mac keeps its text and the failure reason")
