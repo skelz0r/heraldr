@@ -276,6 +276,35 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["GitHub ← guide hub"])
     }
 
+    @Test("a replacement undone in one sentence and corrected again in another is still learned")
+    func correctionOfAnUndoneReplacementElsewhereIsLearned() {
+        var lexicon = DictationLexicon()
+        let second = DictatedText(.cleaned("Keep git hub in the example.", raw: "Keep git hub in the example."))
+            .appending(.cleaned("Use git hub in the title.", raw: "Use git hub in the title."), after: "Keep GitHub in the example.")
+
+        lexicon.learn(sent: "Keep git hub in the example.\nUse GitHub in the title.", origin: .dictated(second))
+
+        #expect(summary(lexicon) == ["GitHub ← git hub"])
+        #expect(lexicon.terms.first?.variants.first?.count == 1)
+    }
+
+    @Test("with 200 terms, one learned while another loses its last variant pushes nothing out")
+    func undoneTermLeavesRoomForTheLearnedOne() {
+        var lexicon = DictationLexicon()
+        for index in 1...199 {
+            lexicon.learn(sent: "run term\(index) now", origin: dictated("run error\(index) now"))
+        }
+        lexicon.learn(sent: "Open the Acme dashboard tomorrow.", origin: dictated("Open the ack me dashboard tomorrow."))
+
+        lexicon.learn(
+            sent: "Open ack me and check the git push workflow today.",
+            origin: dictated("Open Acme and check the on push workflow today."))
+
+        #expect(lexicon.terms.count == 200)
+        #expect(lexicon.terms.first?.text == "git push")
+        #expect(lexicon.terms.last?.text == "term1 now")
+    }
+
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()
