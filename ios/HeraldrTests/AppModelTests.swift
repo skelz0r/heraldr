@@ -753,6 +753,66 @@ struct ConnectionTests {
 }
 
 @MainActor
+@Suite("Corrections learned from a dictation")
+struct LearningFromSendTests {
+    private func dictated(_ text: String) -> ComposeView.Origin {
+        .dictated(DictatedText(.cleaned(text, raw: text)))
+    }
+
+    @Test("a replacement undone in the preview is forgotten once, and never learned in reverse, when the first send fails")
+    func undoneReplacementAcrossARetry() async throws {
+        var scenario = world(agents: [main("acme-main", in: "wS", "idle")], failures: ["enqueue": "1:disk full"])
+        var lexicon = DictationLexicon()
+        lexicon.define("GitHub", heard: ["guithub"], at: Date(timeIntervalSince1970: 1_760_000_000))
+        scenario.lexicon = lexicon
+        let session = await Session(scenario)
+        let origin = dictated("Open GitHub tomorrow")
+        let acme = try Target(session.workspace("wS"))
+
+        await #expect(throws: (any Error).self) {
+            try await session.model.send("Open guithub tomorrow", origin: origin, to: acme)
+        }
+        #expect(session.model.lexicon == lexicon)
+        await session.mac.update { $0.failures = [:] }
+        try await session.model.send("Open guithub tomorrow", origin: origin, to: acme)
+
+        #expect(session.model.lexicon.terms.map(\.text) == ["GitHub"])
+        #expect(session.model.lexicon.terms.first?.variants.isEmpty == true)
+    }
+
+    @Test("a correction sent on the second attempt counts once")
+    func correctionCountedOnce() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")], failures: ["enqueue": "1:disk full"]))
+        let origin = dictated("Then on push the branch today")
+        let acme = try Target(session.workspace("wS"))
+
+        await #expect(throws: (any Error).self) {
+            try await session.model.send("Then git push the branch today", origin: origin, to: acme)
+        }
+        await session.mac.update { $0.failures = [:] }
+        try await session.model.send("Then git push the branch today", origin: origin, to: acme)
+
+        #expect(session.model.lexicon.terms.first?.text == "git push")
+        #expect(session.model.lexicon.terms.first?.variants.first?.count == 1)
+    }
+
+    @Test("a correction is kept as soon as the Mac accepts the send, without waiting for the next refresh")
+    func correctionKeptBeforeTheRefresh() async throws {
+        let session = await Session(world(agents: [main("acme-main", in: "wS", "idle")]))
+        let acme = try Target(session.workspace("wS"))
+        let origin = dictated("Then on push the branch today")
+        await session.mac.hold("workspace.list")
+
+        let sending = Task { try await session.model.send("Then git push the branch today", origin: origin, to: acme) }
+        while !(await session.mac.isWaiting(at: "workspace.list")) { await Task.yield() }
+
+        #expect(session.model.lexicon.terms.map(\.text) == ["git push"])
+        await session.mac.release("workspace.list")
+        try await sending.value
+    }
+}
+
+@MainActor
 @Suite("Answer chosen in a question notification")
 struct NotificationAnswerTests {
     private static let questionId = "685f9aaf7c411d69"

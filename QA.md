@@ -46,6 +46,14 @@ already cover. A defect found is first reproduced in a test (fake Mac,
   listening and resumes by itself on stop, with no error in Spotify;
   same with "Cancel" and when locking the iPhone during dictation (on
   return, the preview shows what was dictated).
+- [ ] While dictating, receive a call and answer it: the dictation ends
+  by itself, the preview shows what was said before the call.
+- [ ] While dictating, decline a call, then in another dictation connect
+  headphones: when iOS cuts the microphone, the dictation moves on to
+  the preview with what was said before; otherwise it goes on and
+  transcribes what follows. Never a running timer that hears nothing.
+- [ ] With headphones already connected, dictate: the dictation runs
+  until "Stop dictation", it does not end by itself at the start.
 - [ ] Dictate "get push the branch", correct it to "git push" and
   send, then dictate it again: the preview proposes "git push";
   `tail -1 ~/.config/heraldr/journal-dictees.jsonl` on the Mac shows

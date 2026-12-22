@@ -79,6 +79,11 @@ struct ComposeView: View {
                 Task { await finishDictation() }
             }
         }
+        .onChange(of: dictation.interrupted) { _, interrupted in
+            if interrupted {
+                Task { await finishDictation() }
+            }
+        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             if dictation.phase != .idle {
@@ -491,16 +496,17 @@ struct ComposeView: View {
     private func startDictation() async {
         dictationError = nil
         do {
-            try await dictation.start(locale: model.dictationLanguage.locale(), vocabulary: model.lexicon.vocabulary)
+            try await dictation.start(
+                with: model.speechListener(), locale: model.dictationLanguage.locale(), vocabulary: model.lexicon.vocabulary)
         } catch {
             dictationError = error.localizedDescription
         }
     }
 
     private func finishDictation() async {
-        let raw = await dictation.stop()
+        guard let raw = await dictation.stop() else { return }
         guard !raw.isEmpty else {
-            dictationError = "Nothing was heard."
+            dictationError = dictation.failure?.localizedDescription ?? "Nothing was heard."
             return
         }
         stage = .cleaning(raw: raw)
@@ -542,13 +548,10 @@ struct ComposeView: View {
         sending = true
         sendError = nil
         defer { sending = false }
-        let sent = text
-        let sentOrigin = origin
-        model.lexicon.learn(sent: sent, origin: sentOrigin)
         do {
             try await model.send(
-                sent, images: slots.compactMap(\.attachment?.jpeg), to: target, clearingContext: target.tab != nil && clearsContext)
-            model.recordDictation(sent: sent, origin: sentOrigin)
+                text, origin: origin, images: slots.compactMap(\.attachment?.jpeg), to: target,
+                clearingContext: target.tab != nil && clearsContext)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch {

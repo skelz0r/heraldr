@@ -7,6 +7,7 @@ struct AppEnvironment {
     let lexiconStore: DictationLexiconStore
     let dictationJournalFile: URL
     let transcriptionLocales: @Sendable () async -> [Locale]
+    let speechListener: @MainActor () -> any SpeechListener
     let connect: @MainActor (PairedMac) -> (any MacTransport)?
     let pair: @MainActor (String) async throws -> PairedMac
     let requestNotifications: @MainActor () async -> Void
@@ -21,6 +22,7 @@ struct AppEnvironment {
             lexiconStore: .standard,
             dictationJournalFile: .applicationSupportDirectory.appending(path: "dictation-journal.jsonl"),
             transcriptionLocales: { await TranscriptionLocales.supported() },
+            speechListener: { MicrophoneListener() },
             connect: { mac in
                 guard let key = try? DeviceKeyStore.load() else { return nil }
                 return MacLink(mac: mac, deviceKey: key, defaults: .standard)

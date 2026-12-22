@@ -91,6 +91,17 @@ final class SheetsTests: XCTestCase {
         capture("empty-lexicon", in: app)
     }
 
+    func testUnreadableLexiconBackupIsAnnouncedInSettings() {
+        let app = launch("unreadable-lexicon-backup")
+        waitFor(element("tile.wH", in: app))
+        element("home.settings", in: app).tap()
+        element("settings.lexicon", in: app).tap()
+        waitFor(app.staticTexts["No terms"])
+
+        waitFor(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "cannot be read: it is left as is")).firstMatch)
+        capture("lexicon-unreadable-backup", in: app)
+    }
+
     func testPairingIgnoresTheActionButton() {
         let app = launch("unpaired")
         let paste = element("pairing.paste", in: app)

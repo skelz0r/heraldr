@@ -195,8 +195,9 @@ successful refresh, on the already open `MacLink`, through
 
 `pair` calls `paired()`: empty lexicon, `lexicon-restore-pending` is
 raised and `sync` reads the Mac before any write; otherwise the next
-`sync` overwrites the Mac. The flag survives a relaunch, so that a
-failed read never lets a write overwrite the backup. `LexiconMirror`
+`sync` overwrites the Mac, unless a restore is already pending. The flag survives a relaunch, so that a
+failed read never lets a write overwrite the backup; a backup that does
+not decode keeps the flag raised too. `LexiconMirror`
 (two closures) is the test seam, the tests simulate the Mac without
 SSH.
 
@@ -410,7 +411,15 @@ in flight).
   - `Dispatch`: prompt envelope, slug, script exec, attached
     screenshots (downscaled and converted to JPEG on the iPhone, sent
     by `attach`), history of the last 20 sends (UserDefaults)
-  - `Voice`: SpeechAnalyzer + Foundation Models cleanup, dictation
+  - `Voice`: `Dictation` (screen state) on a `SpeechListener`, one per
+    dictation: `MicrophoneListener` (AVAudioEngine and SpeechAnalyzer)
+    or `FakeSpeechListener` in tests and with a `dictation` in the fake
+    Mac scenario. A cancelled listener can finish its preparation
+    without touching the next one. `AVAudioSession` interruptions and
+    `AVAudioEngineConfigurationChange` (the engine has then stopped
+    itself) end the dictation, outside the notification handler, where
+    Apple warns that tearing the engine down can deadlock. Foundation
+    Models cleanup, dictation
     lexicon of terms and variants (JSON file in Application Support,
     `DictationLexiconStore`); the vocabulary goes through
     `AnalysisContext.contextualStrings`, which only

@@ -266,9 +266,11 @@ lexicon (§5.2), "Dictation lexicon":
   in every dictation; a learned single-word variant is only hinted to
   the cleanup.", then the state of the backup on the Mac (§5.2):
   "Backed up on the Mac <relative date>.", "Not backed up on the Mac
-  yet: it will be at the next connection." or, with a restore pending,
+  yet: it will be at the next connection.", with a restore pending,
   "The lexicon backed up on the Mac will be restored at the next
-  connection."
+  connection." or, when that backup was read but not understood, "The
+  lexicon backed up on the Mac cannot be read: it is left as is, and
+  nothing is backed up until it can be restored."
 - swiping a row deletes the term and its variants ("Delete"); no
   "Clear all"
 - tapping a row opens "Edit term", the "+" button ("Add a term") opens
@@ -288,8 +290,9 @@ lexicon (§5.2), "Dictation lexicon":
   it keeps its own
 - changes are kept immediately and apply from the next dictation
 - with no term: "No terms", "Fix a misheard word in a dictation
-  preview: the term is added here when you send, with what was heard."
-  and "Add a term"
+  preview: the term is added here when you send, with what was heard.",
+  followed by the state of the backup when it cannot be read, and "Add a
+  term"
 
 "Installed build" tells which build is running:
 
@@ -321,16 +324,23 @@ the Action button leads to the dictation on Home (§5.3).
   manual lock or an app switch always cuts the dictation, which moves
   on to cleanup like "Stop dictation": on return, the preview shows
   what was dictated
+- iOS cutting the microphone during the dictation (by a call,
+  or headphones that change the audio format), or the transcription
+  failing, ends it the same way: it moves on to cleanup with what was
+  heard until then
 - closing the screen during dictation cancels it
 - the microphone interrupts music or sound from another app
   (Spotify…) instead of playing over it, and hands it back as soon as
   it stops (stop, cancel, error, background, screen closed), before
   the transcript is finished: the app tells the system so that the
   other app resumes by itself, if it supports it
-- "Cancel" closes without keeping anything; from a burst started from
+- "Cancel" closes without keeping anything, also while the microphone
+  is being prepared, which then never opens, or while the transcript is
+  being finished; from a burst started from
   the preview (§5.2), it goes back to the preview with its text
   intact; "Stop dictation" moves on to cleanup
-- nothing heard: "Nothing was heard.", the dictation screen stays
+- nothing heard: "Nothing was heard.", or the reason when the
+  transcription failed; the dictation screen stays
 - cleanup by Foundation Models ("Cleaning up…", "Foundation Models, on
   device"): removes hesitations, repetitions and false starts without
   changing the meaning or adding content, keeping the transcript's
@@ -409,8 +419,10 @@ the Action button leads to the dictation on Home (§5.3).
   shows above and the preview stays open (for a send not confirmed
   (§6), the keyboard closes so that the warning leaves the text
   visible, and "Dictate more" keeps it); on success it closes
-- learning from corrections, without displaying anything: when Send is
-  tapped on a dictation, the proposed text (cleaned up, or raw) is
+- learning from corrections, without displaying anything: once the Mac
+  has confirmed the send of a dictation (a failed or unconfirmed send
+  teaches nothing, nor does its resend from the history; a retry from
+  the preview counts once), the proposed text (cleaned up, or raw) is
   compared word by word with the sent text, ignoring case, accents and
   punctuation at word edges. With several bursts, each proposed text
   is compared with what it had become just before the next burst, the
@@ -470,9 +482,13 @@ the Action button leads to the dictation on Home (§5.3).
   "Lexicon restored from the Mac", "<n> terms recovered from the
   backup." (or "1 term recovered from the backup."). As long as the
   read fails, nothing is written on the Mac and it is retried at each
-  refresh, even after a relaunch. Missing, empty or unreadable backup:
-  nothing is taken over. Pairing with a non-empty lexicon: the backup
-  is not read, it is overwritten
+  refresh, even after a relaunch. Missing or empty backup: nothing is
+  taken over. Unreadable backup (not JSON, a higher version, a
+  malformed or empty term): nothing is taken over either, and it is handled like
+  a failed read, never overwritten; it is restored once the app is
+  updated or the file fixed on the Mac, and deleting the file starts
+  the backups again. Pairing with a non-empty lexicon: the backup
+  is not read, it is overwritten, except while a restore is pending
 - dictation journal, to measure the lexicon in real use, without
   displaying anything: each successful send of a dictation (not of a
   written or pasted text) adds an entry to the iPhone's journal
