@@ -560,6 +560,14 @@ the same time.
    than the one of its folder is never reused: its name is cleared and
    a new `-main` is started as in point 1; a `-main` whose session no
    account registry knows is reused
+8. a queue stopped by a restart of the Mac, or by the death of the
+   process that runs it, starts again at the next refresh of the app
+   that finds herdr running: the sends still waiting go out, in order
+9. a send interrupted that way while it was going out is never sent
+   again by itself: it fails with "interrupted while sending: Claude may
+   already have received this request, check before sending it again",
+   or counts as sent when Claude already answered it. The next send
+   leaves Claude up to 10 s to start on it
 
 Notice after the send (5 s, closed on tap; a notice replacing another
 one stays 5 s in turn):
@@ -931,7 +939,7 @@ Called as `/bin/bash <script> …`; arguments quoted by the app.
 | `enqueue --workspace <id> --label <label> --start` | not read | job id of a `start` job (§6.6); code 2 as for a send |
 | `answer <job_id>` | summary on the first line, blank line, full answer | nothing; code 2 for an id outside `[0-9]{14}-[0-9]+-[0-9a-f]{8}`, an unknown job or an empty first line; then runs the `answered` hook, whose failure leaves the answer kept, reason on stderr, code 0 |
 | `read-answer <job_id>` | nothing | the answer as handed in; code 2 without an answer |
-| `status` | nothing | one line per job of the Mac: `id`, `workspace_id`, `agent`, `state`, `error`, `answered` (empty without an answer), `kind` (`send` or `start`), tab-separated |
+| `status` | nothing | restarts in the background the queues whose runner died (§6, points 8 and 9), then one line per job of the Mac: `id`, `workspace_id`, `agent`, `state`, `error`, `answered` (empty without an answer), `kind` (`send` or `start`), tab-separated |
 | `version` | nothing | see above |
 
 - the `-main` is resolved through `herdr agent list` (§6.4); without
