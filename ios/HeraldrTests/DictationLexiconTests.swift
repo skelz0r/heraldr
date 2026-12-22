@@ -196,6 +196,22 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["git push ← on push"])
     }
 
+    @Test("a correction taken back teaches nothing, even when what was heard was also corrected into another term")
+    func correctionTakenBackAfterItsVariantMovedTeachesNothing() {
+        var lexicon = DictationLexicon()
+        let proposed = "Compare the main branch with the main branch before deploying."
+        let first = DictatedText(.cleaned(proposed, raw: proposed))
+        let second = first.appending(
+            .cleaned("Run all checks.", raw: "Run all checks."),
+            after: "Compare the master branch with the release branch before deploying.")
+
+        lexicon.learn(
+            sent: "Compare the main branch with the release branch before deploying.\nRun all checks.",
+            origin: .dictated(second))
+
+        #expect(summary(lexicon) == ["release branch ← main branch"])
+    }
+
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()

@@ -114,14 +114,14 @@ struct DictationLexicon: Codable, Equatable, Sendable {
 
     mutating func learn(sent: String, origin: ComposeView.Origin, at date: Date = .now) {
         guard case .dictated(let dictated) = origin else { return }
-        var known: Set<KnownReplacement> = []
+        var known = Set(knownReplacements)
         for revision in dictated.revisions(sentAs: sent) {
-            known.formUnion(knownReplacements)
             let (restored, undone) = Self.restoringTerms(of: known, from: revision.proposed, to: revision.edited)
             guard let substitutions = Self.substitutions(from: revision.proposed, to: restored) else { continue }
             for replacement in undone { forget(replacement) }
             for (heard, meant) in substitutions {
                 remember(heard: heard, as: meant, at: date)
+                known.insert(KnownReplacement(term: Self.key(meant), heard: Self.key(heard)))
             }
         }
     }
