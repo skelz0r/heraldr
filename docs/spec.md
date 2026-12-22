@@ -785,7 +785,9 @@ without sending it anything, to have it ready on the Mac:
 - failure of that send: "Notifications not set up on the Mac" notice;
   APNs registration failure: "Notifications unavailable"
 - a notification goes out when a `-main` agent turns `blocked` and
-  stays so for 3 s, once per question; never for worktree Claudes.
+  stays so for 3 s, once per question, including a question asked right
+  after Claude resumed from the previous one; never for worktree
+  Claudes.
   Title: workspace label, subtitle: topic of the session (terminal
   title of the Claude, none when it is empty or the default "Claude
   Code", never the agent name, always `<slug>-main`), body: what the

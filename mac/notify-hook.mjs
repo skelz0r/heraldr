@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createSign } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:http2";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ const home = process.env.HERALDR_HOME ?? homedir();
 const herdr = process.env.HERDR_BIN_PATH ?? "herdr";
 const stateDir = process.env.HERALDR_STATE_DIR ?? join(home, ".local/state/heraldr");
 const configDir = process.env.HERALDR_CONFIG_DIR ?? join(home, ".config/heraldr");
+const notifiedDir = join(stateDir, "notified");
 const debounceMs = Number(process.env.HERALDR_NOTIFY_DEBOUNCE_MS ?? 3000);
 const replySettleMs = Number(process.env.HERALDR_REPLY_SETTLE_MS ?? 800);
 const maximumActions = 4;
@@ -38,26 +39,36 @@ function readJson(path) {
   }
 }
 
-function markerPath(paneId) {
-  return join(stateDir, "notified", Buffer.from(paneId).toString("base64url"));
+function paneMarker(paneId) {
+  return Buffer.from(paneId).toString("base64url");
 }
 
-function alreadyNotified(paneId) {
+function occurrenceMarker(paneId, occurrence) {
+  return Number.isInteger(occurrence) ? `${paneMarker(paneId)}.${occurrence}` : paneMarker(paneId);
+}
+
+function paneMarkers(paneId) {
   try {
-    statSync(markerPath(paneId));
-    return true;
-  } catch {
-    return false;
+    return readdirSync(notifiedDir).filter((name) => name.split(".")[0] === paneMarker(paneId));
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
   }
 }
 
-function rememberNotified(paneId) {
-  mkdirSync(join(stateDir, "notified"), { recursive: true });
-  writeFileSync(markerPath(paneId), "");
+function forgetMarkers(names) {
+  for (const name of names) rmSync(join(notifiedDir, name), { force: true });
 }
 
-function forgetNotified(paneId) {
-  rmSync(markerPath(paneId), { force: true });
+function claimOccurrence(paneId, occurrence) {
+  mkdirSync(notifiedDir, { recursive: true });
+  try {
+    writeFileSync(join(notifiedDir, occurrenceMarker(paneId, occurrence)), "", { flag: "wx" });
+    return true;
+  } catch (error) {
+    if (error.code === "EEXIST") return false;
+    throw error;
+  }
 }
 
 function claudeSessionDirs() {
@@ -254,23 +265,42 @@ async function main() {
   const event = JSON.parse(process.env.HERDR_PLUGIN_EVENT_JSON ?? "{}").data ?? {};
   const paneId = event.pane_id;
   if (typeof paneId !== "string") return;
-  const blocked = String(event.agent_status).toLowerCase() === "blocked";
-  if (blocked === alreadyNotified(paneId)) return;
+  if (String(event.agent_status).toLowerCase() === "blocked") await notifyOnceSettled(paneId);
+  else await rearmOnceSettled(paneId);
+}
 
+function herdrAgent(paneId) {
+  return herdrJson("agent", "get", paneId)?.result?.agent;
+}
+
+async function notifyOnceSettled(paneId) {
+  let agent = herdrAgent(paneId);
+  let before;
+  do {
+    before = agent;
+    await sleep(debounceMs);
+    agent = herdrAgent(paneId);
+    if (agent?.agent_status !== "blocked") return;
+  } while (before && before.state_change_seq !== agent.state_change_seq);
+  if (!agent.name?.endsWith("-main")) return;
+
+  const occurrence = agent.state_change_seq;
+  const previousMarkers = paneMarkers(paneId);
+  if (!claimOccurrence(paneId, occurrence)) return;
+  let notified = false;
+  try {
+    notified = await notify(paneId, agent);
+  } finally {
+    forgetMarkers(notified ? previousMarkers : [occurrenceMarker(paneId, occurrence)]);
+  }
+}
+
+async function rearmOnceSettled(paneId) {
+  forgetMarkers([occurrenceMarker(paneId, null)]);
+  if (paneMarkers(paneId).length === 0) return;
   await sleep(debounceMs);
-  const agent = herdrJson("agent", "get", paneId)?.result?.agent;
-  if (!agent) {
-    forgetNotified(paneId);
-    return;
-  }
-  if ((agent.agent_status === "blocked") !== blocked) return;
-  if (!blocked) {
-    forgetNotified(paneId);
-    return;
-  }
-  if (!agent.name?.endsWith("-main") || alreadyNotified(paneId)) return;
-
-  if (await notify(paneId, agent)) rememberNotified(paneId);
+  const agent = herdrAgent(paneId);
+  if (agent && agent.agent_status !== "blocked") forgetMarkers(paneMarkers(paneId));
 }
 
 async function notify(paneId, agent, screen = paneScreen(paneId)) {
@@ -309,7 +339,7 @@ class ReplyRefused extends Error {
 }
 
 function blockedMain(paneId) {
-  const agent = herdrJson("agent", "get", paneId)?.result?.agent;
+  const agent = herdrAgent(paneId);
   if (agent && !agent.name?.endsWith("-main")) throw new ReplyRefused(`pane ${paneId} is not a -main agent`, 2);
   return agent?.agent_status === "blocked" ? agent : null;
 }
@@ -345,7 +375,7 @@ async function reply(paneId, questionId, choice) {
   }
 
   const agent = blockedMain(paneId);
-  if (!agent) return;
+  if (!agent || agent.state_change_seq !== waiting.state_change_seq) return;
   const screen = paneScreen(paneId);
   const next = askedQuestion(screen, agent.state_change_seq);
   if (next?.id === questionId) throw new Error("the answer was not taken, the question is still on screen");

@@ -116,6 +116,11 @@ function runHook(status) {
   });
 }
 
+async function hookSucceeds(status) {
+  const { code, stderr } = await runHook(status);
+  assert.equal(code, 0, stderr);
+}
+
 function stateDir() {
   return join(world, "home", ".local", "state", "heraldr");
 }
@@ -151,13 +156,27 @@ function runQueue(args, input = "") {
   return run("/bin/bash", [queue, ...args], input);
 }
 
-function afterTyping(key, { screen, status }) {
+function afterTyping(key, { screen, status, seq }) {
   if (screen) copyFileSync(join(screens, screen), join(world, "herdr", `after-${key}.txt`));
-  if (status) {
+  if (status || seq) {
     const agent = JSON.parse(readFileSync(join(world, "herdr", "agent.json"), "utf8"));
-    agent.result.agent.agent_status = status;
+    if (status) agent.result.agent.agent_status = status;
+    if (seq) agent.result.agent.state_change_seq = seq;
     writeJson(join(world, "herdr", `agent-after-${key}.json`), agent);
   }
+}
+
+async function agentLookups(count) {
+  const log = join(world, "herdr", "lookups.log");
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(log) || readFileSync(log, "utf8").length < count) {
+    assert.ok(Date.now() < deadline, `the hook asked herdr for the agent fewer than ${count} times`);
+    await sleep(10);
+  }
+}
+
+function notifiedTexts() {
+  return pushes.map((push) => push.body.aps.alert.body);
 }
 
 function typed() {
@@ -192,8 +211,9 @@ before(async () => {
   apns.on("stream", (stream, headers) => {
     let body = "";
     stream.on("data", (chunk) => (body += chunk));
-    stream.on("end", () => {
+    stream.on("end", async () => {
       pushes.push({ headers, body: JSON.parse(body) });
+      await sleep(apnsAnswer.afterMs ?? 0);
       stream.respond({ ":status": apnsAnswer.status });
       stream.end(apnsAnswer.body);
     });
@@ -213,7 +233,14 @@ beforeEach(() => {
     herdr,
     `#!/bin/sh
 case "$1 $2" in
-  "agent get") cat "${join(world, "herdr", "agent.json")}" 2>/dev/null || exit 1 ;;
+  "agent get")
+    if [ -f "${join(world, "herdr", "fail-next-lookup")}" ]; then
+      rm "${join(world, "herdr", "fail-next-lookup")}"
+      exit 1
+    fi
+    cat "${join(world, "herdr", "agent.json")}" 2>/dev/null || exit 1
+    echo >> "${join(world, "herdr", "lookups.log")}"
+    ;;
   "agent list") echo '{"result":{"agents":[]}}' ;;
   "pane read") cat "${join(world, "herdr", "screen.txt")}" 2>/dev/null || exit 1 ;;
   "pane send-text" | "pane send-keys")
@@ -420,6 +447,102 @@ describe("notification of a -main agent asking a question", () => {
     await runHook("blocked");
 
     assert.equal(pushes.length, 2);
+  });
+
+  for (const { herdr, first, resumed: working, second } of [
+    { herdr: "herdr numbering the state changes", first: 41, resumed: 42, second: 43 },
+    { herdr: "herdr not numbering the state changes", first: null, resumed: null, second: null },
+  ]) {
+    it(`alerts once for each of two questions, the second asked right after Claude resumed (${herdr})`, async () => {
+      setAgent({ seq: first });
+      showQuestion("First question?");
+      await hookSucceeds("blocked");
+
+      setAgent({ status: "working", seq: working });
+      const resumed = hookSucceeds("working");
+      await sleep(debounceMs / 2);
+      setAgent({ seq: second });
+      showQuestion("Second question?");
+      await Promise.all([resumed, hookSucceeds("blocked")]);
+
+      assert.deepEqual(notifiedTexts(), ["First question?", "Second question?"]);
+    });
+  }
+
+  it("alerts once, for the question still on screen, when the first one was answered before its alert", async () => {
+    setAgent({ seq: 41 });
+    showQuestion("First question?");
+    const first = hookSucceeds("blocked");
+    await agentLookups(1);
+    setAgent({ status: "working", seq: 42 });
+    const resumed = hookSucceeds("working");
+    setAgent({ seq: 43 });
+    showQuestion("Second question?");
+
+    await Promise.all([first, resumed, hookSucceeds("blocked")]);
+
+    assert.deepEqual(notifiedTexts(), ["Second question?"]);
+  });
+
+  it("does not alert for a second question answered in less than the debounce, however old the first one", async () => {
+    setAgent({ seq: 41 });
+    showQuestion("First question?");
+    const first = hookSucceeds("blocked");
+    await agentLookups(1);
+    setAgent({ seq: 43 });
+    showQuestion("Second question?");
+    await agentLookups(2);
+    setAgent({ status: "working", seq: 44 });
+
+    await first;
+
+    assert.deepEqual(notifiedTexts(), []);
+  });
+
+  it("alerts without waiting longer when herdr does not answer at first", async () => {
+    setAgent();
+    showQuestion("Which database should we use?");
+    writeFileSync(join(world, "herdr", "fail-next-lookup"), "");
+    const running = hookSucceeds("blocked");
+    await agentLookups(1);
+    setAgent({ status: "working", seq: 42 });
+
+    await running;
+
+    assert.deepEqual(notifiedTexts(), ["Which database should we use?"]);
+  });
+
+  it("alerts once when herdr stops answering a state change of a question already notified", async () => {
+    setAgent();
+    showQuestion("Which database should we use?");
+    await hookSucceeds("blocked");
+    writeFileSync(join(world, "herdr", "fail-next-lookup"), "");
+    await hookSucceeds("working");
+
+    await hookSucceeds("blocked");
+
+    assert.deepEqual(notifiedTexts(), ["Which database should we use?"]);
+  });
+
+  it("alerts once when several state changes see the same question at the same time", async () => {
+    setAgent();
+    showQuestion("Which database should we use?");
+    apnsAnswer = { status: 200, body: "", afterMs: debounceMs * 2 };
+
+    await Promise.all(Array.from({ length: 5 }, () => hookSucceeds("blocked")));
+
+    assert.deepEqual(notifiedTexts(), ["Which database should we use?"]);
+  });
+
+  it("alerts for a new question over the marker left by the previous version of the hook", async () => {
+    mkdirSync(join(stateDir(), "notified"), { recursive: true });
+    writeFileSync(join(stateDir(), "notified", Buffer.from("w1:p2").toString("base64url")), "");
+    setAgent({ seq: 43 });
+    showQuestion("Second question?");
+
+    await hookSucceeds("blocked");
+
+    assert.deepEqual(notifiedTexts(), ["Second question?"]);
   });
 
   it("does nothing until the iPhone has sent its token", async () => {
@@ -679,6 +802,19 @@ describe("answer to a question from the notification", () => {
     assert.equal(pushes.length, 1);
     assert.equal(pushes[0].body.aps.alert.body, "A contact has documents to review AND missing ones: one status or several badges?");
     assert.notEqual(pushes[0].body.question_id, first.question_id);
+  });
+
+  it("alerts once for a question Claude asks right after resuming from an answer typed from the iPhone", async () => {
+    const first = await notifiedQuestion("multiple-questions.txt");
+    afterTyping("2", { screen: "multiple-questions-second.txt", seq: 43 });
+
+    const { code, stderr } = await reply(first.question_id, "2");
+    const notifiedByReply = notifiedTexts();
+    await hookSucceeds("blocked");
+
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(notifiedByReply, []);
+    assert.deepEqual(notifiedTexts(), ["A contact has documents to review AND missing ones: one status or several badges?"]);
   });
 
   it("reports a typed answer as sent even when the next question cannot be notified", async () => {
