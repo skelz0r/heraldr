@@ -40,6 +40,11 @@
             var kind: String?
         }
 
+        struct Dictation: Codable, Sendable {
+            var heard: String
+            var interrupted: Bool?
+        }
+
         var paired: Bool?
         var unreachable: String?
         var workspaces: [Workspace]?
@@ -49,6 +54,7 @@
         var answers: [String: String]?
         var history: [SentRequest]?
         var lexicon: DictationLexicon?
+        var dictation: Dictation?
         var dictationLanguage: String?
         var transcriptionLocales: [String]?
         var failures: [String: String]?

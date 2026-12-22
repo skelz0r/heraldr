@@ -410,7 +410,11 @@ in flight).
   - `Dispatch`: prompt envelope, slug, script exec, attached
     screenshots (downscaled and converted to JPEG on the iPhone, sent
     by `attach`), history of the last 20 sends (UserDefaults)
-  - `Voice`: SpeechAnalyzer + Foundation Models cleanup, dictation
+  - `Voice`: `Dictation` (screen state) on a `SpeechListener`, one per
+    dictation: `MicrophoneListener` (AVAudioEngine and SpeechAnalyzer)
+    or `FakeSpeechListener` in tests and with a `dictation` in the fake
+    Mac scenario. Foundation
+    Models cleanup, dictation
     lexicon of terms and variants (JSON file in Application Support,
     `DictationLexiconStore`); the vocabulary goes through
     `AnalysisContext.contextualStrings`, which only

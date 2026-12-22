@@ -47,6 +47,10 @@
                     let identifiers = scenario.transcriptionLocales ?? FakeMacScenario.defaultTranscriptionLocales
                     return TranscriptionLocales.sortedByName(identifiers.map(Locale.init(identifier:)))
                 },
+                speechListener: {
+                    guard let dictation = scenario.dictation else { return MicrophoneListener() }
+                    return FakeSpeechListener(heard: dictation.heard, interruptsItself: dictation.interrupted ?? false)
+                },
                 connect: { pairedMac in connect?(pairedMac) ?? mac.newLink() },
                 pair: { code in
                     let parsed: PairingCode

@@ -14,7 +14,7 @@ force_try:
 force_cast:
   severity: error
 
-# Dictation.swift keeps the only three concurrency escape hatches:
+# MicrophoneListener.swift keeps the only three concurrency escape hatches:
 # AVAudioConverter and AVAudioPCMBuffer are not Sendable, and the audio
 # tap calls AudioFeeder on a single real-time thread; the input block of
 # convert is called back synchronously on that thread.
@@ -25,21 +25,21 @@ custom_rules:
     message: "Make the type truly Sendable (actor, value, Mutex) instead of silencing the compiler"
     severity: error
     excluded:
-      - ios/Heraldr/Voice/Dictation.swift
+      - ios/Heraldr/Voice/MicrophoneListener.swift
   nonisolated_unsafe:
     name: "nonisolated(unsafe)"
     regex: 'nonisolated\(unsafe\)'
     message: "Isolate the state on an actor or make it Sendable instead of nonisolated(unsafe)"
     severity: error
     excluded:
-      - ios/Heraldr/Voice/Dictation.swift
+      - ios/Heraldr/Voice/MicrophoneListener.swift
   preconcurrency:
     name: "@preconcurrency"
     regex: '@preconcurrency'
     message: "@preconcurrency hides Swift 6 concurrency errors: fix the isolation"
     severity: error
     excluded:
-      - ios/Heraldr/Voice/Dictation.swift
+      - ios/Heraldr/Voice/MicrophoneListener.swift
   print_call:
     name: "print("
     regex: '(?<![\w.])print\('

@@ -134,6 +134,10 @@ final class AppModel {
         await environment.transcriptionLocales()
     }
 
+    func speechListener() -> any SpeechListener {
+        environment.speechListener()
+    }
+
     var lexiconBackup: LexiconKeeper.BackupState {
         lexiconKeeper.backupState
     }
