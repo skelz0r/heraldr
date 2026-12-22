@@ -119,6 +119,83 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["GitHub ← guide hub"])
     }
 
+    @Test("undoing the same replacement twice in one send forgets the variant, without learning the reverse")
+    func replacementRevertedTwiceForgetsVariant() {
+        var lexicon = DictationLexicon()
+        lexicon.define("GitHub", heard: ["guithub"])
+
+        lexicon.learn(
+            sent: "Open guithub tomorrow and check guithub today",
+            origin: dictated("Open GitHub tomorrow and check GitHub today"))
+
+        #expect(summary(lexicon) == ["GitHub"])
+    }
+
+    @Test("undoing the same replacement in two dictation bursts forgets the variant, without learning the reverse")
+    func replacementRevertedInTwoSalvesForgetsVariant() {
+        var lexicon = DictationLexicon()
+        lexicon.define("GitHub", heard: ["guithub"])
+        let first = DictatedText(.cleaned("Open GitHub tomorrow morning.", raw: "Open guithub tomorrow morning."))
+        let second = first.appending(
+            .cleaned("Then check GitHub today.", raw: "Then check guithub today."),
+            after: "Open guithub tomorrow morning.")
+
+        lexicon.learn(
+            sent: "Open guithub tomorrow morning.\nThen check guithub today.",
+            origin: .dictated(second))
+
+        #expect(summary(lexicon) == ["GitHub"])
+    }
+
+    @Test("undoing a replacement that shares a word with its term forgets the variant, without learning the reverse")
+    func revertedReplacementSharingAWordForgetsVariant() {
+        var lexicon = DictationLexicon()
+        lexicon.define("git stash", heard: ["git cash"])
+
+        lexicon.learn(sent: "Run git cash today", origin: dictated("Run git stash today"))
+
+        #expect(summary(lexicon) == ["git stash"])
+    }
+
+    @Test("a correction right next to an undone replacement is still learned")
+    func correctionNextToRevertedReplacementIsLearned() {
+        var lexicon = DictationLexicon()
+        lexicon.define("GitHub", heard: ["guithub"])
+
+        lexicon.learn(
+            sent: "Open the invoices guithub today",
+            origin: dictated("Open the invoice GitHub today"))
+
+        #expect(summary(lexicon) == ["invoices GitHub ← invoice GitHub", "GitHub"])
+    }
+
+    @Test("a correction taken back after the next dictation burst teaches nothing, in either direction")
+    func correctionTakenBackTeachesNothing() {
+        var lexicon = DictationLexicon()
+        let first = DictatedText(.cleaned("Then git cash the changes.", raw: "Then git cash the changes."))
+        let second = first.appending(
+            .cleaned("Then open the pull request.", raw: "Then open the pull request."),
+            after: "Then git stash the changes.")
+
+        lexicon.learn(
+            sent: "Then git cash the changes.\nThen open the pull request.",
+            origin: .dictated(second))
+
+        #expect(lexicon.terms.isEmpty)
+    }
+
+    @Test("a rewrite that happens to contain a variant forgets nothing")
+    func rewriteContainingAVariantForgetsNothing() {
+        var lexicon = DictationLexicon()
+        lexicon.define("git push", heard: ["on push"])
+
+        lexicon.learn(
+            sent: "Explain what the workflow does on push",
+            origin: dictated("Commit everything then git push"))
+
+        #expect(summary(lexicon) == ["git push ← on push"])
+    }
+
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()

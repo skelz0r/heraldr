@@ -444,12 +444,19 @@ the Action button leads to the dictation on Home (§5.3).
   accents, it keeps its original spelling); a heard text belongs to
   one term only: already known, it moves to the last meant term and
   goes back to the top, with its counter increased if it keeps the
-  same term. Putting a variant back in the preview in place of its
-  term ("Acme" → "ack me") removes that variant from the term instead
-  of learning the reverse, including when the neighbouring word was
-  kept ("GitHub tomorrow" → "guithub tomorrow"). A learned term with
-  no variant left disappears; beyond 200 terms, the least recent are
-  forgotten. The lexicon can be viewed and fixed in Settings (§4.5)
+  same term. A learned term with no variant left disappears; beyond
+  200 terms, the least recent are forgotten. The lexicon can be viewed
+  and fixed in Settings (§4.5)
+- putting a variant back in the preview in place of its term ("Acme" →
+  "ack me") removes that variant from the term and never learns the
+  reverse, however many times it is put back in the send, in one burst
+  or several, and even when the two share a word ("git stash" → "git
+  cash"). This holds for the variants known before the send and for
+  those learned from an earlier burst of the same send. The rest of
+  the text is then compared as if the term had been left in place: a
+  correction in the same send, even right next to it, is still
+  learned, and a variant put back does not count as a changed word. A
+  rewrite removes no variant either
 - the lexicon is kept on the iPhone, in a versioned JSON file
   (`dictation-lexicon.json`, Application Support):
 
