@@ -16,6 +16,8 @@ final class Dictation {
     private(set) var volatileText = ""
     private(set) var startedAt: Date?
     private(set) var level: Float = 0
+    private(set) var interrupted = false
+    private(set) var failure: (any Error)?
 
     private var listener: (any SpeechListener)?
     private var resultsTask: Task<Void, Never>?
@@ -28,6 +30,8 @@ final class Dictation {
         guard phase == .idle else { return }
         phase = .preparing
         self.listener = listener
+        interrupted = false
+        failure = nil
         finalizedText = ""
         volatileText = ""
         do {
@@ -79,7 +83,12 @@ final class Dictation {
                     guard let self, let listener, isCurrent(listener) else { return }
                     receive(result)
                 }
-            } catch {}
+            } catch {
+                guard let self, let listener, isCurrent(listener) else { return }
+                failure = error
+            }
+            guard let self, let listener, isCurrent(listener) else { return }
+            interrupt()
         }
         startedAt = .now
         phase = .recording
@@ -88,8 +97,13 @@ final class Dictation {
     private func handle(_ event: ListeningEvent) {
         switch event {
         case .level(let level): self.level = level
-        case .interrupted: break
+        case .interrupted: interrupt()
         }
+    }
+
+    private func interrupt() {
+        guard phase == .recording else { return }
+        interrupted = true
     }
 
     private func receive(_ heard: HeardText) {

@@ -321,6 +321,10 @@ the Action button leads to the dictation on Home (§5.3).
   manual lock or an app switch always cuts the dictation, which moves
   on to cleanup like "Stop dictation": on return, the preview shows
   what was dictated
+- iOS cutting the microphone during the dictation (by a call,
+  or headphones that change the audio format), or the transcription
+  failing, ends it the same way: it moves on to cleanup with what was
+  heard until then
 - closing the screen during dictation cancels it
 - the microphone interrupts music or sound from another app
   (Spotify…) instead of playing over it, and hands it back as soon as
@@ -332,7 +336,8 @@ the Action button leads to the dictation on Home (§5.3).
   being finished; from a burst started from
   the preview (§5.2), it goes back to the preview with its text
   intact; "Stop dictation" moves on to cleanup
-- nothing heard: "Nothing was heard.", the dictation screen stays
+- nothing heard: "Nothing was heard.", or the reason when the
+  transcription failed; the dictation screen stays
 - cleanup by Foundation Models ("Cleaning up…", "Foundation Models, on
   device"): removes hesitations, repetitions and false starts without
   changing the meaning or adding content, keeping the transcript's

@@ -79,6 +79,11 @@ struct ComposeView: View {
                 Task { await finishDictation() }
             }
         }
+        .onChange(of: dictation.interrupted) { _, interrupted in
+            if interrupted {
+                Task { await finishDictation() }
+            }
+        }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             if dictation.phase != .idle {
@@ -501,7 +506,7 @@ struct ComposeView: View {
     private func finishDictation() async {
         guard let raw = await dictation.stop() else { return }
         guard !raw.isEmpty else {
-            dictationError = "Nothing was heard."
+            dictationError = dictation.failure?.localizedDescription ?? "Nothing was heard."
             return
         }
         stage = .cleaning(raw: raw)

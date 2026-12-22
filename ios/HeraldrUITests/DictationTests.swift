@@ -44,6 +44,22 @@ final class DictationTests: XCTestCase {
         XCTAssertTrue(element("compose.target", in: app).label.hasPrefix("Acme — main"))
     }
 
+    func testMicrophoneCutByIOSMovesOnToThePreviewWithWhatWasHeard() {
+        let scenario = """
+            {"workspaces":[{"id":"wA","number":1,"label":"~"}],
+             "agents":[{"name":"home-main","kind":"claude","paneId":"wA:p1","workspaceId":"wA","tabId":"wA:t1","status":"idle"}],
+             "dictation":{"heard":"Fix the invoices export","interrupted":true}}
+            """
+        let app = launch("custom", environment: ["HERALDR_FAKE_MAC": scenario])
+        element("home.voice", in: app).tap()
+
+        let text = element("compose.text", in: app)
+        waitFor(text, timeout: 30)
+        XCTAssertTrue((text.value as? String ?? "").localizedCaseInsensitiveContains("invoices"))
+        XCTAssertFalse(app.buttons["Stop dictation"].exists)
+        capture("dictation-cut-preview", in: app)
+    }
+
     private func waitForDictation(in app: XCUIApplication) {
         waitFor(app.buttons["Stop dictation"])
     }

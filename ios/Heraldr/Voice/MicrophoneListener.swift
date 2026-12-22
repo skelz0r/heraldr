@@ -40,6 +40,7 @@ final class MicrophoneListener: SpeechListener {
     private var reportLevel: (@MainActor @Sendable (Float) -> Void)?
     private var sessionActive = false
     private var cancelled = false
+    private var observers: [any NSObjectProtocol] = []
 
     func prepare(locale requested: Locale, vocabulary: [String]) async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw DictationError.microphoneDenied }
@@ -103,6 +104,7 @@ final class MicrophoneListener: SpeechListener {
     func listen(onEvent: @escaping @MainActor @Sendable (ListeningEvent) -> Void) throws -> AsyncThrowingStream<HeardText, any Error> {
         guard let engine, let feeder, let inputFormat, let results else { throw DictationError.noMicrophone }
         reportLevel = { onEvent(.level($0)) }
+        observeInterruptions(of: engine) { onEvent(.interrupted) }
         feeder.attach(to: engine.inputNode, format: inputFormat)
         engine.prepare()
         try Self.step("Starting the microphone") {
@@ -113,6 +115,8 @@ final class MicrophoneListener: SpeechListener {
 
     func stopMicrophone() {
         reportLevel = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
@@ -135,6 +139,20 @@ final class MicrophoneListener: SpeechListener {
 
     private func ensureNotCancelled() throws {
         if cancelled { throw CancellationError() }
+    }
+
+    private func observeInterruptions(of engine: AVAudioEngine, onInterruption: @escaping @MainActor @Sendable () -> Void) {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { notification in
+                let type = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+                guard type == .began else { return }
+                Task { @MainActor in onInterruption() }
+            },
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
+                Task { @MainActor in onInterruption() }
+            },
+        ]
     }
 
     private static func step<T>(_ name: String, _ operation: () throws -> T) throws -> T {

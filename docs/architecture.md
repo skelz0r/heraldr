@@ -414,7 +414,10 @@ in flight).
     dictation: `MicrophoneListener` (AVAudioEngine and SpeechAnalyzer)
     or `FakeSpeechListener` in tests and with a `dictation` in the fake
     Mac scenario. A cancelled listener can finish its preparation
-    without touching the next one. Foundation
+    without touching the next one. `AVAudioSession` interruptions and
+    `AVAudioEngineConfigurationChange` (the engine has then stopped
+    itself) end the dictation, outside the notification handler, where
+    Apple warns that tearing the engine down can deadlock. Foundation
     Models cleanup, dictation
     lexicon of terms and variants (JSON file in Application Support,
     `DictationLexiconStore`); the vocabulary goes through

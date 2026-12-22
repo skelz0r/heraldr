@@ -67,4 +67,39 @@ struct DictationCutShortTests {
         #expect(dictation.phase == .idle)
         #expect(dictation.transcript.isEmpty)
     }
+
+    @Test("microphone cut by iOS: the dictation asks to be finished and keeps what was heard")
+    func microphoneCut() async throws {
+        try await start(with: listener)
+        #expect(!dictation.interrupted)
+
+        listener.interrupt()
+
+        #expect(dictation.interrupted)
+        #expect(await dictation.stop() == "Fix the invoices export")
+        #expect(!listener.microphoneOpen)
+    }
+
+    @Test("transcription failing while listening: the dictation asks to be finished and keeps what was heard")
+    func transcriptionFailure() async throws {
+        try await start(with: listener)
+        try await waitUntil { !dictation.transcript.isEmpty }
+
+        listener.failTranscription()
+
+        try await waitUntil { dictation.interrupted }
+        #expect(await dictation.stop() == "Fix the invoices export")
+    }
+
+    @Test("transcription failing before any word: the failure is known, not taken for silence")
+    func transcriptionFailureBeforeAnyWord() async throws {
+        let silent = FakeSpeechListener(heard: "")
+        try await start(with: silent)
+
+        silent.failTranscription()
+
+        try await waitUntil { dictation.interrupted }
+        #expect(await dictation.stop()?.isEmpty == true)
+        #expect(dictation.failure != nil)
+    }
 }
