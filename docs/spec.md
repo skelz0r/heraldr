@@ -416,8 +416,10 @@ the Action button leads to the dictation on Home (§5.3).
   shows above and the preview stays open (for a send not confirmed
   (§6), the keyboard closes so that the warning leaves the text
   visible, and "Dictate more" keeps it); on success it closes
-- learning from corrections, without displaying anything: when Send is
-  tapped on a dictation, the proposed text (cleaned up, or raw) is
+- learning from corrections, without displaying anything: once the Mac
+  has confirmed the send of a dictation (a failed or unconfirmed send
+  teaches nothing, nor does its resend from the history; a retry from
+  the preview counts once), the proposed text (cleaned up, or raw) is
   compared word by word with the sent text, ignoring case, accents and
   punctuation at word edges. With several bursts, each proposed text
   is compared with what it had become just before the next burst, the

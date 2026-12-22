@@ -378,7 +378,7 @@ final class AppModel {
             detail: restored > 1 ? "\(restored) terms recovered from the backup." : "1 term recovered from the backup.")
     }
 
-    func recordDictation(sent text: String, origin: ComposeView.Origin) {
+    private func recordDictation(sent text: String, origin: ComposeView.Origin) {
         dictationJournal.record(sent: text, origin: origin)
         Task { await uploadDictationJournal() }
     }
@@ -389,7 +389,8 @@ final class AppModel {
     }
 
     func send(
-        _ text: String, images: [Data] = [], uploaded: [String] = [], to target: Target, clearingContext: Bool = false
+        _ text: String, origin: ComposeView.Origin = .written, images: [Data] = [], uploaded: [String] = [], to target: Target,
+        clearingContext: Bool = false
     ) async throws {
         let workspace = target.workspace
         let entryId = history.record(text, to: workspace, tab: target.tab, clearingContext: clearingContext)
@@ -427,6 +428,10 @@ final class AppModel {
             throw error
         }
         notice = Self.notice(afterSendingTo: target, state: state, clearingContext: clearingContext)
+        if case .dictated = origin {
+            lexicon.learn(sent: text, origin: origin)
+            recordDictation(sent: text, origin: origin)
+        }
         await refresh()
     }
 

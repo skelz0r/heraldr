@@ -548,13 +548,10 @@ struct ComposeView: View {
         sending = true
         sendError = nil
         defer { sending = false }
-        let sent = text
-        let sentOrigin = origin
-        model.lexicon.learn(sent: sent, origin: sentOrigin)
         do {
             try await model.send(
-                sent, images: slots.compactMap(\.attachment?.jpeg), to: target, clearingContext: target.tab != nil && clearsContext)
-            model.recordDictation(sent: sent, origin: sentOrigin)
+                text, origin: origin, images: slots.compactMap(\.attachment?.jpeg), to: target,
+                clearingContext: target.tab != nil && clearsContext)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dismiss()
         } catch {
