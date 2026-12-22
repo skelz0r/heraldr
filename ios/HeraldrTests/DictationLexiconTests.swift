@@ -305,6 +305,19 @@ struct DictationLexiconTests {
         #expect(lexicon.terms.last?.text == "term1 now")
     }
 
+    @Test("two words swapped in a burst teach nothing, a correction of one of them in the next burst is learned")
+    func correctionAfterSwappedWordsIsLearned() {
+        var lexicon = DictationLexicon()
+        let proposed = "Merge the main branch into the release branch before deploying."
+        let swapped = "Merge the release branch into the main branch before deploying."
+        let second = DictatedText(.cleaned(proposed, raw: proposed))
+            .appending(.cleaned("Then delete the main branch locally.", raw: "Then delete the main branch locally."), after: swapped)
+
+        lexicon.learn(sent: swapped + "\nThen delete the release branch locally.", origin: .dictated(second))
+
+        #expect(summary(lexicon) == ["release branch ← main branch"])
+    }
+
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()
