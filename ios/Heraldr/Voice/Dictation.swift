@@ -11,6 +11,12 @@ final class Dictation {
         case finishing
     }
 
+    enum BackgroundOutcome: Equatable {
+        case unaffected
+        case abandoned
+        case finished(String?)
+    }
+
     private(set) var phase: Phase = .idle
     private(set) var finalizedText = ""
     private(set) var volatileText = ""
@@ -66,6 +72,18 @@ final class Dictation {
         finalizedText = ""
         volatileText = ""
         await listener.cancel()
+    }
+
+    func enterBackground() async -> BackgroundOutcome {
+        switch phase {
+        case .recording:
+            return .finished(await stop())
+        case .preparing:
+            await cancel()
+            return .abandoned
+        case .idle, .finishing:
+            return .unaffected
+        }
     }
 
     private func isCurrent(_ listener: any SpeechListener) -> Bool {

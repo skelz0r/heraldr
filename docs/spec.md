@@ -328,6 +328,12 @@ the Action button leads to the dictation on Home (§5.3).
   or headphones that change the audio format), or the transcription
   failing, ends it the same way: it moves on to cleanup with what was
   heard until then
+- leaving the app (manual lock or app switch) while the microphone is
+  still being prepared, during the download of the transcription model
+  for instance, abandons the dictation like "Cancel": the microphone
+  never opens, not even on return, without a new tap. On return, a
+  first dictation has closed onto the main screen; a burst started
+  from the preview (§5.2) is back on the preview with its text intact
 - closing the screen during dictation cancels it
 - the microphone interrupts music or sound from another app
   (Spotify…) instead of playing over it, and hands it back as soon as
