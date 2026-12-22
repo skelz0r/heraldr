@@ -60,6 +60,38 @@ final class DictationTests: XCTestCase {
         capture("dictation-cut-preview", in: app)
     }
 
+    func testLeavingTheAppWhileTheMicrophoneIsPreparedAbandonsTheDictation() {
+        let scenario = """
+            {"workspaces":[{"id":"wA","number":1,"label":"~"}],
+             "agents":[{"name":"home-main","kind":"claude","paneId":"wA:p1","workspaceId":"wA","tabId":"wA:t1","status":"idle"}],
+             "dictation":{"heard":"Fix the invoices export","preparing":true}}
+            """
+        let app = launch("custom", environment: ["HERALDR_FAKE_MAC": scenario])
+        element("home.voice", in: app).tap()
+        leaveAndReturnWhilePreparing(in: app)
+        waitFor(element("home.write", in: app))
+        capture("dictation-abandoned-home", in: app)
+
+        element("home.write", in: app).tap()
+        let text = element("compose.text", in: app)
+        waitFor(text)
+        text.typeText("Fix the invoices export.")
+        element("compose.dictate", in: app).tap()
+        leaveAndReturnWhilePreparing(in: app)
+        waitFor(text)
+        XCTAssertEqual(text.value as? String, "Fix the invoices export.")
+        capture("dictation-abandoned-preview", in: app)
+    }
+
+    private func leaveAndReturnWhilePreparing(in app: XCUIApplication) {
+        waitFor(app.buttons["Cancel"])
+        XCTAssertFalse(app.buttons["Stop dictation"].isEnabled)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        XCTAssertTrue(app.buttons["Cancel"].waitForNonExistence(timeout: 10), "dictation screen still open")
+    }
+
     private func waitForDictation(in app: XCUIApplication) {
         waitFor(app.buttons["Stop dictation"])
     }

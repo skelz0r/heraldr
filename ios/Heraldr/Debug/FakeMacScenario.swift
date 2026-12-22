@@ -43,6 +43,7 @@
         struct Dictation: Codable, Sendable {
             var heard: String
             var interrupted: Bool?
+            var preparing: Bool?
         }
 
         var paired: Bool?

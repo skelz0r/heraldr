@@ -46,6 +46,11 @@ already cover. A defect found is first reproduced in a test (fake Mac,
   listening and resumes by itself on stop, with no error in Spotify;
   same with "Cancel" and when locking the iPhone during dictation (on
   return, the preview shows what was dictated).
+- [ ] Settings > Dictation > Language on a language never dictated on
+  this iPhone, dictate and leave the app while "Preparing the
+  microphone…" shows, then return: main screen, no orange microphone
+  dot, even once the model has had time to download. Same with
+  "Dictate more": back on the preview, text intact.
 - [ ] While dictating, receive a call and answer it: the dictation ends
   by itself, the preview shows what was said before the call.
 - [ ] While dictating, decline a call, then in another dictation connect

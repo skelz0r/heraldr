@@ -36,6 +36,29 @@ struct DictationCutShortTests {
         #expect(dictation.transcript.isEmpty)
     }
 
+    @Test("app left while the microphone is being prepared: it never opens, not even on return")
+    func backgroundWhilePreparing() async throws {
+        listener.hold(.prepare)
+        let starting = Task { try await start(with: listener) }
+        try await waitUntil { listener.isWaiting(at: .prepare) }
+
+        let outcome = await dictation.enterBackground()
+        listener.release(.prepare)
+        try await starting.value
+
+        #expect(outcome == .abandoned)
+        #expect(!listener.microphoneOpen)
+        #expect(dictation.phase == .idle)
+    }
+
+    @Test("app left while dictating: the microphone closes and what was heard is kept")
+    func backgroundWhileRecording() async throws {
+        try await start(with: listener)
+
+        #expect(await dictation.enterBackground() == .finished("Fix the invoices export"))
+        #expect(!listener.microphoneOpen)
+    }
+
     @Test("a dictation started right after a Cancel keeps listening when the cancelled one ends its preparation")
     func restartAfterCancel() async throws {
         let cancelled = FakeSpeechListener(heard: "Cancelled words")

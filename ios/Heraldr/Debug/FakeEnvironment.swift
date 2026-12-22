@@ -53,7 +53,9 @@
                 },
                 speechListener: {
                     guard let dictation = scenario.dictation else { return MicrophoneListener() }
-                    return FakeSpeechListener(heard: dictation.heard, interruptsItself: dictation.interrupted ?? false)
+                    let listener = FakeSpeechListener(heard: dictation.heard, interruptsItself: dictation.interrupted ?? false)
+                    if dictation.preparing ?? false { listener.hold(.prepare) }
+                    return listener
                 },
                 connect: { pairedMac in connect?(pairedMac) ?? mac.newLink() },
                 pair: { code in

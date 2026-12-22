@@ -328,6 +328,12 @@ the Action button leads to the dictation on Home (§5.3).
   or headphones that change the audio format), or the transcription
   failing, ends it the same way: it moves on to cleanup with what was
   heard until then
+- leaving the app (manual lock or app switch) while the microphone is
+  still being prepared, during the download of the transcription model
+  for instance, abandons the dictation like "Cancel": the microphone
+  never opens, not even on return, without a new tap. On return, a
+  first dictation has closed onto the main screen; a burst started
+  from the preview (§5.2) is back on the preview with its text intact
 - closing the screen during dictation cancels it
 - the microphone interrupts music or sound from another app
   (Spotify…) instead of playing over it, and hands it back as soon as
@@ -438,12 +444,26 @@ the Action button leads to the dictation on Home (§5.3).
   accents, it keeps its original spelling); a heard text belongs to
   one term only: already known, it moves to the last meant term and
   goes back to the top, with its counter increased if it keeps the
-  same term. Putting a variant back in the preview in place of its
-  term ("Acme" → "ack me") removes that variant from the term instead
-  of learning the reverse, including when the neighbouring word was
-  kept ("GitHub tomorrow" → "guithub tomorrow"). A learned term with
-  no variant left disappears; beyond 200 terms, the least recent are
-  forgotten. The lexicon can be viewed and fixed in Settings (§4.5)
+  same term. A learned term with no variant left disappears; beyond
+  200 terms, the least recent are forgotten. The lexicon can be viewed
+  and fixed in Settings (§4.5)
+- putting a variant back in the preview in place of its term ("Acme" →
+  "ack me") removes that variant from the term and never learns the
+  reverse, however many times it is put back in the send, in one burst
+  or several, and even when the two share a word ("git stash" → "git
+  cash"). This holds for the variants known before the send and for
+  those learned from an earlier burst of the same send. The rest of
+  the text is then compared as if the term had been left in place: a
+  correction in the same send, even right next to it, is still
+  learned, and a variant put back does not count as a changed word.
+  Only words the user changed can undo a replacement: a text sent
+  untouched, or a deleted sentence, removes no variant, nor does a
+  rewrite. An undo can go unseen, and its variant stay, when a word of
+  the term is repeated right next to it ("the pull request. Request a
+  review" → "the PR. Request a review"), or when the variant starts or
+  ends its term ("GitHub Actions" → "GitHub") and the next word is
+  fixed too. Even then the reverse is not learned: a correction that
+  brings a known variant in place of words of its term is ignored
 - the lexicon is kept on the iPhone, in a versioned JSON file
   (`dictation-lexicon.json`, Application Support):
 

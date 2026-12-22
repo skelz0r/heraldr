@@ -114,9 +114,20 @@ struct DictationLexicon: Codable, Equatable, Sendable {
 
     mutating func learn(sent: String, origin: ComposeView.Origin, at date: Date = .now) {
         guard case .dictated(let dictated) = origin else { return }
+        var known = Set(knownReplacements)
         for revision in dictated.revisions(sentAs: sent) {
-            for (heard, meant) in Self.substitutions(from: revision.proposed, to: revision.edited) {
-                remember(heard: heard, as: meant, at: date)
+            let (restored, undone) = Self.restoringTerms(of: known, from: revision.proposed, to: revision.edited)
+            guard let substitutions = Self.substitutions(from: revision.proposed, to: restored) else { continue }
+            let spellings = Dictionary(terms.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            for replacement in undone { forget(replacement) }
+            for (heard, meant) in substitutions {
+                let reverse = KnownReplacement(term: Self.key(heard), heard: Self.key(meant))
+                if forget(reverse) {
+                    known.remove(reverse)
+                } else if !Self.bringsBackAVariant(among: known, from: heard, to: meant) {
+                    remember(heard: heard, as: spellings[Self.key(meant)] ?? meant, at: date)
+                    known.insert(KnownReplacement(term: Self.key(meant), heard: Self.key(heard)))
+                }
             }
         }
     }
@@ -166,11 +177,6 @@ struct DictationLexicon: Codable, Equatable, Sendable {
     }
 
     private mutating func remember(heard: String, as meant: String, at date: Date) {
-        if let (reverted, variant) = revertedReplacement(heard: heard, meant: meant) {
-            terms[reverted].variants.removeAll { Self.key($0.heard) == variant }
-            if terms[reverted].variants.isEmpty && terms[reverted].source == .learned { terms.remove(at: reverted) }
-            return
-        }
         var variant = DictationVariant(heard: heard, source: .learned, count: 1, updatedAt: date)
         if let known = terms.first(where: { $0.id == Self.key(meant) })?.variants.first(where: { Self.key($0.heard) == Self.key(heard) }) {
             variant.count = known.count + 1
@@ -183,18 +189,109 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         place(DictationTerm(text: term.text, source: term.source, variants: [variant] + others, updatedAt: date))
     }
 
-    private func revertedReplacement(heard: String, meant: String) -> (term: Int, variant: String)? {
-        let heardWords = Self.words(heard).map(Self.key)
-        let meantWords = Self.words(meant).map(Self.key)
-        var candidates = [(heardWords, meantWords)]
-        if heardWords.first == meantWords.first { candidates.append((Array(heardWords.dropFirst()), Array(meantWords.dropFirst()))) }
-        if heardWords.last == meantWords.last { candidates.append((Array(heardWords.dropLast()), Array(meantWords.dropLast()))) }
-        for (term, variant) in candidates.map({ ($0.0.joined(separator: " "), $0.1.joined(separator: " ")) }) where !term.isEmpty && !variant.isEmpty {
-            if let index = terms.firstIndex(where: { $0.id == term && $0.variants.contains { Self.key($0.heard) == variant } }) {
-                return (index, variant)
+    private struct KnownReplacement: Hashable {
+        let term: DictationTerm.ID
+        let heard: String
+    }
+
+    private var knownReplacements: [KnownReplacement] {
+        terms.flatMap { term in term.variants.map { KnownReplacement(term: term.id, heard: Self.key($0.heard)) } }
+    }
+
+    @discardableResult
+    private mutating func forget(_ replacement: KnownReplacement) -> Bool {
+        guard
+            let index = terms.firstIndex(where: { $0.id == replacement.term }),
+            terms[index].variants.contains(where: { Self.key($0.heard) == replacement.heard })
+        else { return false }
+        terms[index].variants.removeAll { Self.key($0.heard) == replacement.heard }
+        if terms[index].variants.isEmpty && terms[index].source == .learned { terms.remove(at: index) }
+        return true
+    }
+
+    private static func bringsBackAVariant(among known: Set<KnownReplacement>, from heard: String, to meant: String) -> Bool {
+        let heardKeys = words(heard).map(key)
+        let meantKeys = words(meant).map(key)
+        return known.contains { replacement in
+            let variant = words(replacement.heard)
+            return !occurrences(of: variant, in: meantKeys).isEmpty
+                && occurrences(of: variant, in: heardKeys).isEmpty
+                && words(replacement.term).contains(where: heardKeys.contains)
+        }
+    }
+
+    private typealias Hunk = (before: Range<Int>, after: Range<Int>)
+
+    private static func restoringTerms(
+        of known: Set<KnownReplacement>, from proposed: String, to edited: String
+    ) -> (text: String, undone: [KnownReplacement]) {
+        let before = words(proposed)
+        let after = words(edited)
+        let beforeKeys = before.map(key)
+        let afterKeys = after.map(key)
+        let hunks = changedHunks(beforeKeys, afterKeys)
+        let candidates =
+            known
+            .map { (replacement: $0, term: words($0.term), heard: words($0.heard)) }
+            .sorted {
+                ($0.heard.count, $0.term.count, $0.replacement.heard, $0.replacement.term)
+                    > ($1.heard.count, $1.term.count, $1.replacement.heard, $1.replacement.term)
+            }
+
+        var undone: [(replacement: KnownReplacement, change: Hunk)] = []
+        for candidate in candidates {
+            let heardRanges = occurrences(of: candidate.heard, in: afterKeys)
+            guard !heardRanges.isEmpty else { continue }
+            for term in occurrences(of: candidate.term, in: beforeKeys) {
+                for heard in heardRanges {
+                    guard
+                        let change = Self.change(replacing: term, with: heard, in: hunks),
+                        !undone.contains(where: { crosses($0.change.before, change.before) || crosses($0.change.after, change.after) })
+                    else { continue }
+                    undone.append((candidate.replacement, change))
+                }
             }
         }
-        return nil
+
+        var restored: [String] = []
+        var cursor = 0
+        let changes = undone.map(\.change)
+            .sorted { ($0.after.lowerBound, $0.before.lowerBound) < ($1.after.lowerBound, $1.before.lowerBound) }
+        for change in changes {
+            restored += after[cursor..<change.after.lowerBound] + before[change.before]
+            cursor = change.after.upperBound
+        }
+        return ((restored + after[cursor...]).joined(separator: " "), undone.map(\.replacement))
+    }
+
+    private static func change(replacing term: Range<Int>, with heard: Range<Int>, in hunks: [Hunk]) -> Hunk? {
+        let touched = hunks.filter { term.overlaps($0.before) || heard.overlaps($0.after) }
+        guard
+            let first = touched.first,
+            let last = touched.last,
+            touched.allSatisfy({ reaches(term, $0.before) && reaches(heard, $0.after) }),
+            max(0, first.before.lowerBound - term.lowerBound) == max(0, first.after.lowerBound - heard.lowerBound),
+            max(0, term.upperBound - last.before.upperBound) == max(0, heard.upperBound - last.after.upperBound)
+        else { return nil }
+        return (
+            max(term.lowerBound, first.before.lowerBound)..<min(term.upperBound, last.before.upperBound),
+            max(heard.lowerBound, first.after.lowerBound)..<min(heard.upperBound, last.after.upperBound)
+        )
+    }
+
+    private static func reaches(_ range: Range<Int>, _ changed: Range<Int>) -> Bool {
+        changed.isEmpty ? (range.lowerBound...range.upperBound).contains(changed.lowerBound) : range.overlaps(changed)
+    }
+
+    private static func crosses(_ one: Range<Int>, _ other: Range<Int>) -> Bool {
+        one.lowerBound < other.upperBound && other.lowerBound < one.upperBound
+    }
+
+    private static func occurrences(of phrase: [String], in keys: [String]) -> [Range<Int>] {
+        guard !phrase.isEmpty, phrase.count <= keys.count else { return [] }
+        return (0...keys.count - phrase.count)
+            .map { $0..<$0 + phrase.count }
+            .filter { Array(keys[$0]) == phrase }
     }
 
     private mutating func place(_ term: DictationTerm) {
@@ -210,12 +307,12 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         terms = Array(terms.prefix(Self.capacity))
     }
 
-    static func substitutions(from proposed: String, to sent: String) -> [(heard: String, meant: String)] {
+    private static func substitutions(from proposed: String, to sent: String) -> [(heard: String, meant: String)]? {
         let before = words(proposed)
         let after = words(sent)
         let hunks = changedHunks(before.map(key), after.map(key))
         let changed = hunks.reduce(0) { $0 + max($1.before.count, $1.after.count) }
-        guard !before.isEmpty, Double(changed) <= Double(before.count) * maxChangedShare else { return [] }
+        guard !before.isEmpty, Double(changed) <= Double(before.count) * maxChangedShare else { return nil }
         return hunks.compactMap { hunk in
             guard
                 (1...maxWords).contains(hunk.before.count),

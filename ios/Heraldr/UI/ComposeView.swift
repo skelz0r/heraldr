@@ -75,8 +75,8 @@ struct ComposeView: View {
             UIApplication.shared.isIdleTimerDisabled = awake
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background && dictation.phase == .recording {
-                Task { await finishDictation() }
+            if phase == .background {
+                Task { await leaveForBackground() }
             }
         }
         .onChange(of: dictation.interrupted) { _, interrupted in
@@ -504,7 +504,19 @@ struct ComposeView: View {
     }
 
     private func finishDictation() async {
-        guard let raw = await dictation.stop() else { return }
+        await cleanUp(await dictation.stop())
+    }
+
+    private func leaveForBackground() async {
+        switch await dictation.enterBackground() {
+        case .unaffected: break
+        case .abandoned: leaveDictation()
+        case .finished(let raw): await cleanUp(raw)
+        }
+    }
+
+    private func cleanUp(_ raw: String?) async {
+        guard let raw else { return }
         guard !raw.isEmpty else {
             dictationError = dictation.failure?.localizedDescription ?? "Nothing was heard."
             return
@@ -535,6 +547,10 @@ struct ComposeView: View {
 
     private func cancelDictation() async {
         await dictation.cancel()
+        leaveDictation()
+    }
+
+    private func leaveDictation() {
         guard dictatingFollowUp else {
             dismiss()
             return
