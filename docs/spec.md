@@ -458,7 +458,12 @@ the Action button leads to the dictation on Home (§5.3).
   learned, and a variant put back does not count as a changed word.
   Only words the user changed can undo a replacement: a text sent
   untouched, or a deleted sentence, removes no variant, nor does a
-  rewrite
+  rewrite. An undo can go unseen, and its variant stay, when a word of
+  the term is repeated right next to it ("the pull request. Request a
+  review" → "the PR. Request a review"), or when the variant starts or
+  ends its term ("GitHub Actions" → "GitHub") and the next word is
+  fixed too. Even then the reverse is not learned: a correction that
+  brings a known variant in place of words of its term is ignored
 - the lexicon is kept on the iPhone, in a versioned JSON file
   (`dictation-lexicon.json`, Application Support):
 

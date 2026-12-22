@@ -121,10 +121,12 @@ struct DictationLexicon: Codable, Equatable, Sendable {
             let spellings = Dictionary(terms.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
             for replacement in undone { forget(replacement) }
             for (heard, meant) in substitutions {
-                if remember(heard: heard, as: spellings[Self.key(meant)] ?? meant, at: date) {
+                let reverse = KnownReplacement(term: Self.key(heard), heard: Self.key(meant))
+                if forget(reverse) {
+                    known.remove(reverse)
+                } else if !Self.bringsBackAVariant(among: known, from: heard, to: meant) {
+                    remember(heard: heard, as: spellings[Self.key(meant)] ?? meant, at: date)
                     known.insert(KnownReplacement(term: Self.key(meant), heard: Self.key(heard)))
-                } else {
-                    known.remove(KnownReplacement(term: Self.key(heard), heard: Self.key(meant)))
                 }
             }
         }
@@ -174,8 +176,7 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         terms.removeAll { $0.id == id }
     }
 
-    private mutating func remember(heard: String, as meant: String, at date: Date) -> Bool {
-        guard !forget(KnownReplacement(term: Self.key(heard), heard: Self.key(meant))) else { return false }
+    private mutating func remember(heard: String, as meant: String, at date: Date) {
         var variant = DictationVariant(heard: heard, source: .learned, count: 1, updatedAt: date)
         if let known = terms.first(where: { $0.id == Self.key(meant) })?.variants.first(where: { Self.key($0.heard) == Self.key(heard) }) {
             variant.count = known.count + 1
@@ -186,7 +187,6 @@ struct DictationLexicon: Codable, Equatable, Sendable {
             ?? DictationTerm(text: meant, source: .learned, variants: [], updatedAt: date)
         let others = term.variants.filter { Self.key($0.heard) != Self.key(heard) }
         place(DictationTerm(text: term.text, source: term.source, variants: [variant] + others, updatedAt: date))
-        return true
     }
 
     private struct KnownReplacement: Hashable {
@@ -207,6 +207,17 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         terms[index].variants.removeAll { Self.key($0.heard) == replacement.heard }
         if terms[index].variants.isEmpty && terms[index].source == .learned { terms.remove(at: index) }
         return true
+    }
+
+    private static func bringsBackAVariant(among known: Set<KnownReplacement>, from heard: String, to meant: String) -> Bool {
+        let heardKeys = words(heard).map(key)
+        let meantKeys = words(meant).map(key)
+        return known.contains { replacement in
+            let variant = words(replacement.heard)
+            return !occurrences(of: variant, in: meantKeys).isEmpty
+                && occurrences(of: variant, in: heardKeys).isEmpty
+                && words(replacement.term).contains(where: heardKeys.contains)
+        }
     }
 
     private typealias Hunk = (before: Range<Int>, after: Range<Int>)

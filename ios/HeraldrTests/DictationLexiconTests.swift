@@ -318,6 +318,55 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["release branch ← main branch"])
     }
 
+    @Test("undoing a replacement next to a repeated word and a moved one is read without error")
+    func undoneReplacementNextToMovedWords() {
+        var lexicon = DictationLexicon()
+        lexicon.define("push notification", heard: ["service notification"])
+        lexicon.define("notification service", heard: ["service"])
+
+        lexicon.learn(
+            sent: "Check git push. Service notification logs are missing.",
+            origin: dictated("Check git push. Push notification service logs are missing."))
+
+        #expect(summary(lexicon) == ["notification service ← service", "push notification"])
+    }
+
+    @Test("a correction of a word repeated right after a term is learned and leaves the term alone")
+    func correctionOfARepeatedWordIsLearned() {
+        var lexicon = DictationLexicon()
+        lexicon.define("git push", heard: ["git"])
+
+        lexicon.learn(
+            sent: "Run git push. Publish the image to staging.",
+            origin: dictated("Run git push. Push the image to staging."))
+
+        #expect(summary(lexicon) == ["Publish the ← Push the", "git push ← git"])
+    }
+
+    @Test("an undone replacement too entangled to be seen never teaches the reverse")
+    func entangledUndoNeverTeachesTheReverse() {
+        var lexicon = DictationLexicon()
+        lexicon.define("pull request", heard: ["PR"])
+
+        lexicon.learn(
+            sent: "Check the PR. Request PR template changes from the team.",
+            origin: dictated("Check the pull request template. Request pull request template changes from the team."))
+
+        #expect(lexicon.terms.map(\.text) == ["pull request"])
+    }
+
+    @Test("an undo hidden by the last word of the term repeated right after it never teaches the reverse")
+    func undoBeforeARepeatedWordNeverTeachesTheReverse() {
+        var lexicon = DictationLexicon()
+        lexicon.define("pull request", heard: ["PR"])
+
+        lexicon.learn(
+            sent: "Open the PR. Request a review from the team.",
+            origin: dictated("Open the pull request. Request a review from the team."))
+
+        #expect(summary(lexicon) == ["pull request ← PR"])
+    }
+
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()
