@@ -16,18 +16,21 @@
         private var holds: Set<String> = []
         private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
         private var staleAt: String?
+        private var staleError = MacLinkError.connectionLost
 
         init(_ scenario: FakeMacScenario) {
             self.scenario = scenario
             holds = Set(scenario.stalled ?? [])
+            staleAt = scenario.connectionLostAt
         }
 
-        func goStale(failingAt step: String) {
+        func goStale(failingAt step: String, with error: MacLinkError = .connectionLost) {
             staleAt = step
+            staleError = error
         }
 
         func goStale() {
-            staleAt = Self.nextCommand
+            goStale(failingAt: Self.nextCommand)
         }
 
         private static let nextCommand = "*"
@@ -168,7 +171,7 @@
             try Task.checkCancellation()
             if staleAt == step || (staleAt == Self.nextCommand && !step.hasSuffix(":done")) {
                 staleAt = nil
-                throw MacLinkError.connectionLost
+                throw staleError
             }
             if let unreachable = scenario.unreachable {
                 throw MacLinkError.unreachable(unreachable)

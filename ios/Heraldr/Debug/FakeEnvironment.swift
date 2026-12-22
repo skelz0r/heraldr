@@ -8,7 +8,8 @@
 
         static func fake(
             _ scenario: FakeMacScenario, mac: FakeMac? = nil, suiteName: String = fakeDefaultsSuite, relaunching: Bool = false,
-            connect: (@MainActor (PairedMac) -> any MacTransport)? = nil, pollingInterval: Duration = .seconds(5)
+            connect: (@MainActor (PairedMac) -> any MacTransport)? = nil, pollingInterval: Duration = .seconds(5),
+            beginBackgroundTask: @escaping @MainActor (String) -> @MainActor () -> Void = { BackgroundTask(named: $0).end }
         ) -> AppEnvironment {
             let mac = mac ?? FakeMac(scenario)
             if !relaunching {
@@ -61,7 +62,8 @@
                 requestNotifications: { await scheduleNotification(of: scenario) },
                 openURL: { _ in false },
                 alert: postLocalNotification,
-                pollingInterval: pollingInterval)
+                pollingInterval: pollingInterval,
+                beginBackgroundTask: beginBackgroundTask)
         }
 
         private static func scheduleNotification(of scenario: FakeMacScenario) async {

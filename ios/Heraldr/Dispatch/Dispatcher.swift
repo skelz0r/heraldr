@@ -39,6 +39,14 @@ struct DispatchJob: Identifiable, Equatable, Sendable {
     }
 }
 
+struct UnconfirmedSend: Error, LocalizedError {
+    static let advice = "The Mac may have received the request: check in Claude before resending it."
+
+    let cause: any Error
+
+    var errorDescription: String? { "\(cause.localizedDescription). \(Self.advice)" }
+}
+
 struct Dispatcher: Sendable {
     let link: any MacTransport
     let queue: QueueResolver
@@ -71,7 +79,7 @@ struct Dispatcher: Sendable {
 
     func send(_ text: String, attachments: [String] = [], to workspace: Workspace) async throws -> String {
         let script = try await queue.script(using: self)
-        return try await enqueue(
+        return try await enqueueRequest(
             script, ["--workspace", workspace.id, "--label", workspace.label],
             prompt: PromptEnvelope.wrap(text, attachments: attachments, for: workspace, answeringWith: script))
     }
@@ -81,7 +89,7 @@ struct Dispatcher: Sendable {
     ) async throws -> String {
         guard valid(paneId: paneId) else { throw MacLinkError.commandFailed(status: 2, stderr: "invalid pane: \(paneId)") }
         let script = try await queue.script(using: self)
-        return try await enqueue(
+        return try await enqueueRequest(
             script, ["--workspace", workspace.id, "--pane", paneId] + (clearingContext ? [] : ["--keep-context"]),
             prompt: PromptEnvelope.forTab(text, attachments: attachments))
     }
@@ -91,8 +99,31 @@ struct Dispatcher: Sendable {
         return try await enqueue(script, ["--workspace", workspace.id, "--label", workspace.label, "--start"], prompt: "")
     }
 
+    private func enqueueRequest(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
+        try await installScript()
+        do {
+            let jobId = try await runEnqueue(script, arguments, prompt: prompt)
+            guard !jobId.isEmpty else { throw MacLinkError.connectionLost }
+            return jobId
+        } catch {
+            guard Self.mayHaveReachedTheMac(error) else { throw error }
+            throw UnconfirmedSend(cause: error)
+        }
+    }
+
+    private static func mayHaveReachedTheMac(_ error: any Error) -> Bool {
+        switch error as? MacLinkError {
+        case .unreachable, .hostKeyChanged, .authenticationRefused, .tailscaleSSH, .commandFailed: false
+        case .connectionLost, .timedOut, nil: true
+        }
+    }
+
     private func enqueue(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
         try await installScript()
+        return try await runEnqueue(script, arguments, prompt: prompt)
+    }
+
+    private func runEnqueue(_ script: QueueScript, _ arguments: [String], prompt: String) async throws -> String {
         let command = "\(script.invocation) enqueue \(arguments.map(ShellWord.quoted).joined(separator: " "))"
         let result = try await queued(link.run(command, input: Data(prompt.utf8), replayable: false), by: script)
         guard result.exitStatus == 0 else { throw failure(result) }

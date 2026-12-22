@@ -79,4 +79,27 @@ final class SendFlowTests: XCTestCase {
         XCTAssertTrue(element("compose.text", in: app).exists)
         capture("failed-preview", in: app)
     }
+
+    func testLostReplyWarnsInThePreviewThenInTheHistory() {
+        let scenario = """
+            {"workspaces":[{"id":"wA","number":1,"label":"~"}],
+             "agents":[{"name":"home-main","kind":"claude","paneId":"wA:p1","workspaceId":"wA","tabId":"wA:t1","status":"idle"}],
+             "connectionLostAt":"enqueue:done"}
+            """
+        let warning = "Connection to the Mac lost. The Mac may have received the request: check in Claude before resending it."
+        let app = launch("custom", environment: ["HERALDR_FAKE_MAC": scenario])
+        element("home.write", in: app).tap()
+        element("compose.text", in: app).typeText("Request")
+        element("compose.send", in: app).tap()
+
+        XCTAssertEqual(label(of: "compose.error", in: app), warning)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        capture("unconfirmed-preview", in: app)
+
+        element("compose.close", in: app).tap()
+        element("home.history", in: app).tap()
+        waitFor(app.staticTexts[warning])
+        XCTAssertTrue(app.descendants(matching: .any)["Not confirmed"].exists)
+        capture("unconfirmed-history", in: app)
+    }
 }

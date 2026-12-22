@@ -99,6 +99,7 @@ struct NoticeToast: View {
         switch notice.kind {
         case .sent: "paperplane.fill"
         case .queued: "clock"
+        case .unconfirmed: "questionmark"
         case .failed: "exclamationmark.triangle.fill"
         }
     }
@@ -107,7 +108,7 @@ struct NoticeToast: View {
         switch notice.kind {
         case .sent: AgentStatus.done.color
         case .queued: AgentStatus.working.color
-        case .failed: AgentStatus.blocked.color
+        case .unconfirmed, .failed: AgentStatus.blocked.color
         }
     }
 }

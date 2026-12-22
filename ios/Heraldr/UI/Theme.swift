@@ -61,8 +61,12 @@ extension SentRequest.Status {
         switch self {
         case .sending, .queued: Color(light: 0xFFCC00, dark: 0xFFD60A)
         case .sent: Color(light: 0x248A3D, dark: 0x30D158)
-        case .failed: Color(light: 0xD70015, dark: 0xFF453A)
+        case .unconfirmed, .failed: Color(light: 0xD70015, dark: 0xFF453A)
         }
+    }
+
+    var isHollow: Bool {
+        self == .queued || self == .unconfirmed
     }
 
     var label: String {
@@ -70,6 +74,7 @@ extension SentRequest.Status {
         case .sending: "Sending…"
         case .queued: "Queued"
         case .sent: "Sent"
+        case .unconfirmed: "Not confirmed"
         case .failed: "Failed"
         }
     }

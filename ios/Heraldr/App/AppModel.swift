@@ -12,7 +12,7 @@ final class AppModel {
     }
 
     struct Notice: Identifiable, Equatable {
-        enum Kind { case sent, queued, failed }
+        enum Kind { case sent, queued, unconfirmed, failed }
         let id = UUID()
         let kind: Kind
         let title: String
@@ -391,6 +391,8 @@ final class AppModel {
         let entryId = history.record(text, to: workspace, tab: target.tab, clearingContext: clearingContext)
         history.attach(entryId, paths: uploaded)
         let state = targetState(for: target)
+        let endBackgroundTask = environment.beginBackgroundTask("Send to \(target.label)")
+        defer { endBackgroundTask() }
         do {
             guard let link else { throw MacLinkError.unreachable("no paired Mac") }
             let dispatcher = Dispatcher(link: link, queue: queueResolver)
@@ -412,6 +414,10 @@ final class AppModel {
                     try await dispatcher.send(text, attachments: attachments, to: workspace)
                 }
             history.accept(entryId, jobId: jobId)
+        } catch let error as UnconfirmedSend {
+            history.leaveUnconfirmed(entryId, error: error.localizedDescription)
+            Task { await refresh() }
+            throw error
         } catch {
             history.fail(entryId, error: error.localizedDescription)
             throw error
@@ -454,6 +460,8 @@ final class AppModel {
     }
 
     func resend(_ entry: SentRequest) async {
+        let endBackgroundTask = environment.beginBackgroundTask("Resend to \(entry.targetLabel)")
+        defer { endBackgroundTask() }
         await refresh()
         guard !workspaces.isEmpty else {
             notice = Notice(kind: .failed, title: "Mac unreachable", detail: "Resend the request once the workspaces have loaded.")
@@ -472,6 +480,8 @@ final class AppModel {
         do {
             try await send(
                 entry.text, uploaded: entry.attachments ?? [], to: target, clearingContext: entry.clearsContext ?? false)
+        } catch let error as UnconfirmedSend {
+            notice = Notice(kind: .unconfirmed, title: "Send to \(entry.targetLabel) not confirmed", detail: error.localizedDescription)
         } catch {
             notice = Notice(kind: .failed, title: "Failed to send to \(entry.targetLabel)", detail: error.localizedDescription)
         }
