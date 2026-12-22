@@ -32,39 +32,52 @@ final class Dictation {
         volatileText = ""
         do {
             try await listener.prepare(locale: locale, vocabulary: vocabulary)
+            guard isCurrent(listener) else { return }
             try listen(to: listener)
         } catch {
-            await listener.cancel()
+            guard isCurrent(listener) else { return }
             teardown()
+            await listener.cancel()
             throw error
         }
     }
 
-    func stop() async -> String {
-        guard phase == .recording, let listener else { return transcript }
+    func stop() async -> String? {
+        guard phase == .recording, let listener else { return nil }
         phase = .finishing
         listener.stopMicrophone()
         await listener.finish()
         await resultsTask?.value
+        guard isCurrent(listener) else { return nil }
         let text = transcript
         teardown()
         return text
     }
 
     func cancel() async {
-        await listener?.cancel()
+        guard let listener else { return }
+        listener.stopMicrophone()
         resultsTask?.cancel()
         teardown()
+        finalizedText = ""
+        volatileText = ""
+        await listener.cancel()
+    }
+
+    private func isCurrent(_ listener: any SpeechListener) -> Bool {
+        self.listener === listener
     }
 
     private func listen(to listener: any SpeechListener) throws {
-        let results = try listener.listen { [weak self] event in
-            self?.handle(event)
+        let results = try listener.listen { [weak self, weak listener] event in
+            guard let self, let listener, isCurrent(listener) else { return }
+            handle(event)
         }
-        resultsTask = Task { [weak self] in
+        resultsTask = Task { [weak self, weak listener] in
             do {
                 for try await result in results {
-                    self?.receive(result)
+                    guard let self, let listener, isCurrent(listener) else { return }
+                    receive(result)
                 }
             } catch {}
         }

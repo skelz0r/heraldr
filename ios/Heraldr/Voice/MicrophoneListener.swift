@@ -39,9 +39,11 @@ final class MicrophoneListener: SpeechListener {
     private var results: AsyncThrowingStream<HeardText, any Error>?
     private var reportLevel: (@MainActor @Sendable (Float) -> Void)?
     private var sessionActive = false
+    private var cancelled = false
 
     func prepare(locale requested: Locale, vocabulary: [String]) async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw DictationError.microphoneDenied }
+        try ensureNotCancelled()
 
         let module: any SpeechModule
         if SpeechTranscriber.isAvailable, let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
@@ -62,6 +64,7 @@ final class MicrophoneListener: SpeechListener {
             }
         }
 
+        try ensureNotCancelled()
         try Self.step("Setting up the audio session") {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement)
@@ -77,6 +80,7 @@ final class MicrophoneListener: SpeechListener {
         guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module], considering: inputFormat) else {
             throw DictationError.noAudioFormat
         }
+        try ensureNotCancelled()
         let feeder = try Self.step("Converting audio") {
             try AudioFeeder(from: inputFormat, to: analyzerFormat) { [weak self] level in
                 Task { @MainActor in self?.reportLevel?(level) }
@@ -123,9 +127,14 @@ final class MicrophoneListener: SpeechListener {
     }
 
     func cancel() async {
+        cancelled = true
         stopMicrophone()
         feeder?.finish()
         await analyzer?.cancelAndFinishNow()
+    }
+
+    private func ensureNotCancelled() throws {
+        if cancelled { throw CancellationError() }
     }
 
     private static func step<T>(_ name: String, _ operation: () throws -> T) throws -> T {

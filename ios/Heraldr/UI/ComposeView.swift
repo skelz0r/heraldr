@@ -499,7 +499,7 @@ struct ComposeView: View {
     }
 
     private func finishDictation() async {
-        let raw = await dictation.stop()
+        guard let raw = await dictation.stop() else { return }
         guard !raw.isEmpty else {
             dictationError = "Nothing was heard."
             return

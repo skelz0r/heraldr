@@ -327,7 +327,9 @@ the Action button leads to the dictation on Home (§5.3).
   it stops (stop, cancel, error, background, screen closed), before
   the transcript is finished: the app tells the system so that the
   other app resumes by itself, if it supports it
-- "Cancel" closes without keeping anything; from a burst started from
+- "Cancel" closes without keeping anything, also while the microphone
+  is being prepared, which then never opens, or while the transcript is
+  being finished; from a burst started from
   the preview (§5.2), it goes back to the preview with its text
   intact; "Stop dictation" moves on to cleanup
 - nothing heard: "Nothing was heard.", the dictation screen stays

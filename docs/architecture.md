@@ -413,7 +413,8 @@ in flight).
   - `Voice`: `Dictation` (screen state) on a `SpeechListener`, one per
     dictation: `MicrophoneListener` (AVAudioEngine and SpeechAnalyzer)
     or `FakeSpeechListener` in tests and with a `dictation` in the fake
-    Mac scenario. Foundation
+    Mac scenario. A cancelled listener can finish its preparation
+    without touching the next one. Foundation
     Models cleanup, dictation
     lexicon of terms and variants (JSON file in Application Support,
     `DictationLexiconStore`); the vocabulary goes through
