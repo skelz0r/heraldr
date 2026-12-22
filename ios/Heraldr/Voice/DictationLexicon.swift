@@ -218,7 +218,7 @@ struct DictationLexicon: Codable, Equatable, Sendable {
         let after = words(edited)
         let beforeKeys = before.map(key)
         let afterKeys = after.map(key)
-        let alignments = [changedHunks(beforeKeys, afterKeys), changedHunksFromTheEnd(beforeKeys, afterKeys)]
+        let hunks = changedHunks(beforeKeys, afterKeys)
         let candidates =
             known
             .map { (replacement: $0, term: words($0.term), heard: words($0.heard)) }
@@ -234,7 +234,7 @@ struct DictationLexicon: Codable, Equatable, Sendable {
             for term in occurrences(of: candidate.term, in: beforeKeys) {
                 for heard in heardRanges {
                     guard
-                        let change = alignments.lazy.compactMap({ change(replacing: term, with: heard, in: $0) }).first,
+                        let change = Self.change(replacing: term, with: heard, in: hunks),
                         !undone.contains(where: { crosses($0.change.before, change.before) || crosses($0.change.after, change.after) })
                     else { continue }
                     undone.append((candidate.replacement, change))
@@ -364,15 +364,6 @@ struct DictationLexicon: Codable, Equatable, Sendable {
 
     static func key(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-    }
-
-    private static func changedHunksFromTheEnd(_ before: [String], _ after: [String]) -> [Hunk] {
-        changedHunks(before.reversed(), after.reversed()).reversed().map { hunk in
-            (
-                before.count - hunk.before.upperBound..<before.count - hunk.before.lowerBound,
-                after.count - hunk.after.upperBound..<after.count - hunk.after.lowerBound
-            )
-        }
     }
 
     private static func changedHunks(_ before: [String], _ after: [String]) -> [(before: Range<Int>, after: Range<Int>)] {

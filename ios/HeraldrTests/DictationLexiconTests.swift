@@ -318,18 +318,6 @@ struct DictationLexiconTests {
         #expect(summary(lexicon) == ["release branch ← main branch"])
     }
 
-    @Test("undoing a replacement whose last word is repeated right after it forgets the variant")
-    func revertedReplacementBeforeARepeatedWordForgetsVariant() {
-        var lexicon = DictationLexicon()
-        lexicon.define("pull request", heard: ["PR"])
-
-        lexicon.learn(
-            sent: "Open the PR. Request a review from the team.",
-            origin: dictated("Open the pull request. Request a review from the team."))
-
-        #expect(summary(lexicon) == ["pull request"])
-    }
-
     @Test("beyond 200 terms, the least recent ones are forgotten")
     func oldestTermsAreForgotten() {
         var lexicon = DictationLexicon()
